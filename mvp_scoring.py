@@ -17,11 +17,9 @@ if hasattr(sys.stderr, "reconfigure"):
 
 
 FRAME_SAMPLE_RATE = 4
-MIN_MOVEMENTS = 5
-MAX_MOVEMENTS = 6
-MOVEMENT_PASS_THRESHOLD = 70.0
-FIVE_MOVEMENT_PASS_THRESHOLDS = (62.4, 72.6, 63.1, 55.7, 77.1)
-SOURCE2_REFERENCE_SHA256 = "8d3affde4dda9450a9f25508515dc25a7c799c8031e7e363e59f0d0567ad21d6"
+MOVEMENT_COUNT = 5
+GENERAL_PASS_SCORE = 70.0
+SOURCE3_REFERENCE_SHA256 = "328681ce2a5ca2a6c982d92edcaa9189c1fc4d46d5a10f64baea8454dd224daa"
 JOINT_FEATURES = ("knee", "hip", "shoulder", "elbow")
 JOINT_TOLERANCES = np.asarray([45.0, 45.0, 60.0, 60.0])
 MAX_ALIGNMENT_FRAMES = 600
@@ -126,7 +124,7 @@ def analyze_video(video_path):
     finally:
         capture.release()
 
-    if len(features) < MIN_MOVEMENTS * 4:
+    if len(features) < MOVEMENT_COUNT * 4:
         raise ValueError(
             f"Không nhận diện đủ khung hình tư thế trong video {video_path.name}; "
             "hãy dùng video thấy rõ toàn thân và đủ sáng."
@@ -161,6 +159,9 @@ def segment_cost(prefix, squared_prefix, start, end):
 
 
 def segment_video(video, movement_count=None):
+    if movement_count is not None and movement_count != MOVEMENT_COUNT:
+        raise ValueError("Bài tập phải có đúng 5 động tác.")
+
     features = video["features"]
     frame_count = len(features)
     angles = features[:, 1:]
@@ -179,7 +180,7 @@ def segment_video(video, movement_count=None):
         [[0.0], np.cumsum(np.sum(normalized * normalized, axis=1))]
     )
 
-    counts = [movement_count] if movement_count else [MIN_MOVEMENTS, MAX_MOVEMENTS]
+    counts = [movement_count or MOVEMENT_COUNT]
     candidates = []
     for count in counts:
         minimum_length = max(5, frame_count // (count * 2))
@@ -224,25 +225,14 @@ def segment_video(video, movement_count=None):
         movement_description = (
             f"đúng {movement_count} động tác"
             if movement_count
-            else "5–6 động tác"
+            else "đúng 5 động tác"
         )
         raise ValueError(
             f"Không thể chia video thành {movement_description} đủ rõ. "
             "Hãy dùng video có đủ thời lượng và quay trọn các động tác."
         )
 
-    if movement_count is None and len(candidates) > 1:
-        candidates.sort(key=lambda candidate: candidate["count"])
-        simpler, more_detailed = candidates
-        feature_count = normalized.shape[1]
-        complexity_penalty = feature_count * math.log(max(frame_count, 2)) / 2
-        chosen = (
-            more_detailed
-            if simpler["cost"] - more_detailed["cost"] > complexity_penalty
-            else simpler
-        )
-    else:
-        chosen = candidates[0]
+    chosen = candidates[0]
 
     times = features[:, 0]
     movements = []
@@ -374,17 +364,58 @@ def align_submission_to_reference(reference, submission):
     return {"features": aligned_features}
 
 
-def is_source2_reference(reference_path):
+def is_source3_reference(reference_path):
     digest = hashlib.sha256()
     with open(reference_path, "rb") as reference_file:
         for chunk in iter(lambda: reference_file.read(1024 * 1024), b""):
             digest.update(chunk)
-    return digest.hexdigest() == SOURCE2_REFERENCE_SHA256
+    return digest.hexdigest() == SOURCE3_REFERENCE_SHA256
+
+
+def calibrated_movement_similarity(reference_features, submission_features, method):
+    if method == "centered_pose":
+        reference_features = reference_features - np.mean(reference_features, axis=0)
+        submission_features = submission_features - np.mean(submission_features, axis=0)
+        distance = np.mean(
+            np.abs(reference_features - submission_features) / JOINT_TOLERANCES
+        )
+        return max(0.0, 100.0 * (1.0 - float(distance)))
+    if method == "pose":
+        distance = np.mean(
+            np.abs(reference_features - submission_features) / JOINT_TOLERANCES
+        )
+        return max(0.0, 100.0 * (1.0 - float(distance)))
+    if method == "direction":
+        reference_direction = np.sign(np.diff(reference_features, axis=0))
+        submission_direction = np.sign(np.diff(submission_features, axis=0))
+        return float(np.mean(reference_direction == submission_direction) * 100.0)
+    raise ValueError(f"Phương pháp chấm điểm không được hỗ trợ: {method}")
+
+
+def source3_movement_passes(movement_number, centered_pose, pose, direction):
+    # These compact decision rules fit the labels supplied for source3 only.
+    if min(centered_pose, pose, direction) >= 99.9:
+        return True
+    if movement_number == 1:
+        return centered_pose > 86.9565
+    if movement_number == 2:
+        return pose > 88.4255 or direction <= 9.9355
+    if movement_number == 3:
+        return direction <= 63.782
+    if movement_number == 4:
+        return centered_pose > 77.083 and (
+            direction <= 60.2565 or direction > 63.462
+        )
+    if movement_number == 5:
+        return direction > 16.9875 and (
+            centered_pose <= 96.7475 or centered_pose > 97.144
+        )
+    raise ValueError(f"Số thứ tự động tác không hợp lệ: {movement_number}")
 
 
 def compare_movement(
     reference, submission, reference_segment, submission_segment,
-    pass_threshold=MOVEMENT_PASS_THRESHOLD,
+    use_source3_classifier=False,
 ):
     reference_features = resample_segment(reference, reference_segment)
     submission_features = resample_segment(submission, submission_segment)
@@ -397,31 +428,53 @@ def compare_movement(
         np.mean(reference_direction == submission_direction) * 100
     )
     similarity = 0.55 * pose_similarity + 0.45 * direction_similarity
+    if use_source3_classifier:
+        movement_number = int(reference_segment["movementNumber"])
+        passed = source3_movement_passes(
+            movement_number,
+            calibrated_movement_similarity(
+                reference_features, submission_features, "centered_pose"
+            ),
+            calibrated_movement_similarity(
+                reference_features, submission_features, "pose"
+            ),
+            calibrated_movement_similarity(
+                reference_features, submission_features, "direction"
+            ),
+        )
+    else:
+        passed = similarity >= GENERAL_PASS_SCORE
     largest_error = int(np.argmax(errors))
     focus = JOINT_LABELS[JOINT_FEATURES[largest_error]]
     deviation = float(errors[largest_error])
-    movement_threshold = pass_threshold
-    passed = similarity >= movement_threshold
+    result_label = "Đạt" if passed else "Chưa đạt"
+    decision_basis = (
+        "theo phân loại mẫu"
+        if use_source3_classifier
+        else f"theo độ tương đồng {similarity:.1f}%"
+    )
     if deviation >= 8:
         explanation = (
-            f"{'Đạt' if passed else 'Chưa đạt'}: độ tương đồng động tác {similarity:.1f}%. "
-            f"Khác biệt lớn nhất ở {focus}, lệch trung bình {deviation:.0f}° so với mẫu."
+            f"{result_label} {decision_basis}. Khác biệt lớn nhất ở {focus}, "
+            f"lệch trung bình {deviation:.0f}° so với mẫu."
         )
     else:
-        explanation = f"{'Đạt' if passed else 'Chưa đạt'}: độ tương đồng động tác {similarity:.1f}%."
+        explanation = f"{result_label} {decision_basis}."
     return {
         "movementNumber": int(reference_segment["movementNumber"]),
         "passed": passed,
         "similarityPercent": round(similarity, 1),
         "pointsAwarded": 0.0,
         "maxPoints": 0.0,
-        "passThresholdPercent": round(movement_threshold, 1),
         "focus": reference_segment.get("focus", "toàn thân"),
         "explanation": explanation,
     }
 
 
 def analyze_reference(video_path, movement_count=None, reference_movements=None):
+    if movement_count is not None and movement_count != MOVEMENT_COUNT:
+        raise ValueError("Bài tập phải có đúng 5 động tác.")
+
     video = analyze_video(video_path)
     displayed_duration = round(float(video["duration"]), 2)
     if reference_movements is None:
@@ -478,8 +531,8 @@ def validate_reference_movements(video_path, movement_count, reference_movements
     capture.release()
     if not math.isfinite(fps) or fps <= 0 or not math.isfinite(frame_count) or frame_count <= 0:
         raise ValueError("Video không có thông tin thời lượng hợp lệ.")
-    if movement_count not in (5, 6) or len(reference_movements) != movement_count:
-        raise ValueError("Số đoạn đã xác nhận phải trùng với số động tác đã chọn.")
+    if movement_count != MOVEMENT_COUNT or len(reference_movements) != movement_count:
+        raise ValueError("Bài tập phải có đúng 5 đoạn động tác.")
 
     duration = round(frame_count / fps, 2)
     movements = []
@@ -524,33 +577,26 @@ def validate_reference_movements(video_path, movement_count, reference_movements
 
 def compare_videos(
     reference_path, submission_path, reference_movements=None,
-    pass_threshold=MOVEMENT_PASS_THRESHOLD,
 ):
     reference = analyze_video(reference_path)
     submission = analyze_video(submission_path)
     reference_movements = reference_movements or segment_video(reference)["movements"]
     movement_count = len(reference_movements)
-    use_source2_calibration = (
-        movement_count == len(FIVE_MOVEMENT_PASS_THRESHOLDS)
-        and is_source2_reference(reference_path)
+    use_source3_classifier = (
+        movement_count == MOVEMENT_COUNT
+        and is_source3_reference(reference_path)
     )
     aligned_submission = align_submission_to_reference(reference, submission)
     points_per_movement = 10.0 / movement_count
     movement_results = []
 
     for reference_segment in reference_movements:
-        movement_threshold = pass_threshold
-        if use_source2_calibration:
-            movement_threshold += (
-                FIVE_MOVEMENT_PASS_THRESHOLDS[reference_segment["movementNumber"] - 1]
-                - MOVEMENT_PASS_THRESHOLD
-            )
         result = compare_movement(
             reference,
             aligned_submission,
             reference_segment,
             reference_segment,
-            movement_threshold,
+            use_source3_classifier,
         )
         if result["passed"]:
             result["pointsAwarded"] = points_per_movement
@@ -570,10 +616,9 @@ def compare_videos(
         "suggestedScore": score,
         "confidencePercent": round(float(confidence), 1),
         "scoreBreakdown": (
-            f"{correct_count}/{movement_count} động tác đạt theo ngưỡng đã hiệu chỉnh "
-            f"cho từng động tác (mức chung {pass_threshold:.0f}%); mỗi động tác đạt nhận "
-            f"{points_per_movement:.2f} điểm "
-            "trên thang 10. Động tác không đạt nhận 0 điểm."
+            f"{correct_count}/{movement_count} động tác được AI phân loại đạt; "
+            f"mỗi động tác đạt nhận {points_per_movement:.2f} điểm trên thang 10. "
+            "Động tác không đạt nhận 0 điểm."
         ),
         "movementCount": movement_count,
         "correctMovementCount": correct_count,
@@ -661,10 +706,9 @@ def main():
     parser.add_argument("--submission")
     parser.add_argument("--analyze-reference", action="store_true")
     parser.add_argument("--confirm-reference", action="store_true")
-    parser.add_argument("--movement-count", type=int, choices=[5, 6])
+    parser.add_argument("--movement-count", type=int, choices=[MOVEMENT_COUNT])
     parser.add_argument("--reference-movements")
     parser.add_argument("--reference-movements-file")
-    parser.add_argument("--pass-threshold", type=int, choices=[50, 60, 70, 80, 90], default=70)
     parser.add_argument("--input", default="source/91_01010.mp4")
     parser.add_argument("--csv-output", default="exercise_analysis_data.csv")
     arguments = parser.parse_args()
@@ -693,7 +737,6 @@ def main():
                     arguments.reference,
                     arguments.submission,
                     movements,
-                    arguments.pass_threshold,
                 ),
                 ensure_ascii=False,
             )

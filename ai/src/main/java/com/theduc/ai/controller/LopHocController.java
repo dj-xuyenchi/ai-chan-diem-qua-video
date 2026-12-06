@@ -116,12 +116,11 @@ public class LopHocController {
 			@RequestParam(required = false) String huongDan,
 			@RequestParam(required = false) String hanNop,
 			@RequestParam int soDongTac,
-			@RequestParam(defaultValue = "70") int aiNguongDatPercent,
 			@RequestParam String dongTacMauJson,
 			@RequestParam MultipartFile video,
 			HttpServletRequest request) throws IOException {
 		BaiTapVideoResponse response = lopHocService.taoBaiTap(
-				lopHocId, tieuDe, huongDan, hanNop, soDongTac, aiNguongDatPercent,
+				lopHocId, tieuDe, huongDan, hanNop, soDongTac,
 				dongTacMauJson, video, giaoVienId(request));
 		return ResponseEntity.status(HttpStatus.CREATED).body(response);
 	}

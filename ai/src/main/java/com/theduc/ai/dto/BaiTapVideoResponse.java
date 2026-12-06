@@ -22,6 +22,5 @@ public class BaiTapVideoResponse {
 	private String tenGiaoVien;
 	private List<ReferenceMovementResponse> aiDongTacMau;
 	private String aiMoTaDongTacMau;
-	private Integer aiNguongDatPercent;
 	private List<BaiNopVideoResponse> baiNop;
 }

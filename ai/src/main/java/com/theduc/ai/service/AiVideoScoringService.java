@@ -98,14 +98,6 @@ public class AiVideoScoringService {
 			String referenceVideoPath,
 			String submissionVideoPath,
 			List<ReferenceMovementResponse> referenceMovements) {
-		return evaluate(referenceVideoPath, submissionVideoPath, referenceMovements, 70);
-	}
-
-	public AiDanhGiaResponse evaluate(
-			String referenceVideoPath,
-			String submissionVideoPath,
-			List<ReferenceMovementResponse> referenceMovements,
-			int passThreshold) {
 		Path scriptPath = resolveScriptPath();
 		if (!Files.isRegularFile(scriptPath)) {
 			throw serviceUnavailable("Không tìm thấy mvp_scoring.py tại " + scriptPath);
@@ -126,9 +118,7 @@ public class AiVideoScoringService {
 					"--reference",
 					reference.toString(),
 					"--submission",
-					submission.toString(),
-					"--pass-threshold",
-					Integer.toString(passThreshold)));
+					submission.toString()));
 			if (referenceMovements != null && !referenceMovements.isEmpty()) {
 				movementsFile = writeMovementsFile(referenceMovements);
 				arguments.add("--reference-movements-file");

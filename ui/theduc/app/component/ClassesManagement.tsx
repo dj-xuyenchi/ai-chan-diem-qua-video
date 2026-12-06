@@ -32,6 +32,7 @@ type ClassesManagementProps = {
 
 const PAGE_SIZE = 20;
 const MAX_VIDEO_SIZE = 100 * 1024 * 1024;
+const ASSIGNMENT_MOVEMENT_COUNT = 5;
 
 function formatDateTime(value: string | null) {
   if (!value) return "Không giới hạn";
@@ -69,7 +70,7 @@ function MovementEvaluationDetails({ evaluation }: { evaluation: AiVideoEvaluati
               <span>{movement.pointsAwarded.toFixed(2)}/{movement.maxPoints.toFixed(2)} điểm</span>
             </div>
             <p>{movement.explanation}</p>
-            <small>Độ tương đồng {movement.similarityPercent}% · ngưỡng đạt {movement.passThresholdPercent ?? 70}%</small>
+            <small>Độ tương đồng tham khảo {movement.similarityPercent}%</small>
           </li>
         ))}
       </ol>
@@ -389,11 +390,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
       setError("Video không được vượt quá 100 MB.");
       return;
     }
-    const movementCount = Number(form.get("soDongTac"));
-    if (movementCount !== 5 && movementCount !== 6) {
-      setError("Vui lòng chọn 5 hoặc 6 động tác.");
-      return;
-    }
+    const movementCount = ASSIGNMENT_MOVEMENT_COUNT;
     if (referenceVideo !== video) selectReferenceVideo(video);
     setSaving(true);
     setBusyAction(referenceAnalysis?.movementCount === movementCount ? "create-assignment" : "analyze-reference");
@@ -402,7 +399,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
       if (!referenceAnalysis || referenceAnalysis.movementCount !== movementCount) {
         setReferenceAnalysis(null);
         setReferenceBoundaryDrafts({});
-        const analysis = await analyzeAssignmentVideo(selectedClass.id, movementCount, video);
+        const analysis = await analyzeAssignmentVideo(selectedClass.id, video);
         setReferenceAnalysis(analysis);
         setReferenceBoundaryDrafts({});
         notify(`AI đã chia video mẫu thành ${analysis.movementCount} đoạn. Hãy xem lại và chỉnh mốc thời gian.`);
@@ -417,7 +414,6 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
         tieuDe: String(form.get("tieuDe") ?? "").trim(),
         huongDan: String(form.get("huongDan") ?? "").trim(),
         hanNop: String(form.get("hanNop") ?? ""),
-        soDongTac: movementCount,
         dongTacMau: getConfirmedReferenceMovements(referenceAnalysis),
         video,
       });
@@ -718,7 +714,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
                 <div className="reference-movement-analysis">
                   <div className="reference-movement-heading">
                     <strong>AI nhận diện {activeAssignment.aiDongTacMau.length} động tác trong video mẫu</strong>
-                    <p>{activeAssignment.aiMoTaDongTacMau} Mỗi động tác đạt từ {activeAssignment.aiNguongDatPercent ?? 70}% độ tương đồng chuyển động sẽ nhận điểm; các động tác chia đều 10 điểm.</p>
+                    <p>{activeAssignment.aiMoTaDongTacMau} AI phân loại riêng từng động tác theo mẫu; các động tác chia đều 10 điểm.</p>
                   </div>
                   <ol>
                     {activeAssignment.aiDongTacMau.map((movement) => (
@@ -904,14 +900,13 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     return (
       <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
         <section className="member-modal student-modal assignment-modal" role="dialog" aria-modal="true" aria-labelledby="assignment-modal-title">
-          <div className="modal-heading"><div><span className="modal-icon"><Icon name="video" size={20} /></span><div><h2 id="assignment-modal-title">Thêm bài tập video</h2><p>Chọn số động tác, để AI đề xuất đoạn rồi xem lại trước khi tạo bài.</p></div></div><button className="subtle-icon-button" aria-label="Đóng" onClick={closeModal} disabled={saving}><Icon name="close" /></button></div>
+          <div className="modal-heading"><div><span className="modal-icon"><Icon name="video" size={20} /></span><div><h2 id="assignment-modal-title">Thêm bài tập video</h2><p>Bài tập gồm 5 động tác; AI đề xuất đoạn rồi bạn xem lại trước khi tạo.</p></div></div><button className="subtle-icon-button" aria-label="Đóng" onClick={closeModal} disabled={saving}><Icon name="close" /></button></div>
           <form onSubmit={(event) => void saveAssignment(event)}>
             <label>Tiêu đề<input name="tieuDe" required maxLength={150} placeholder="Ví dụ: Bài tập tuần 1" /></label>
             <label>Hướng dẫn<textarea name="huongDan" maxLength={4000} rows={3} placeholder="Mô tả yêu cầu bài tập" /></label>
             <label>Hạn nộp<input name="hanNop" type="datetime-local" /></label>
-            <label>Số động tác<select name="soDongTac" defaultValue="5" onChange={() => { setReferenceAnalysis(null); setReferenceBoundaryDrafts({}); }}><option value="5">5 động tác</option><option value="6">6 động tác</option></select></label>
             <label className="video-file-label">Video hướng dẫn<input name="video" type="file" accept="video/*" required onChange={(event) => { selectReferenceVideo(event.target.files?.[0] ?? null); setReferenceAnalysis(null); setReferenceBoundaryDrafts({}); }} /></label>
-            <p className="password-help">Quay rõ toàn thân và thực hiện động tác theo thứ tự. Mỗi động tác mặc định cần đạt 70% để được tính điểm. AI chia đoạn dựa trên thay đổi tư thế; hãy kiểm tra mốc thời gian do AI đề xuất. Video tối đa 100 MB.</p>
+            <p className="password-help">Quay rõ toàn thân và thực hiện đủ 5 động tác theo thứ tự. AI chia đoạn dựa trên thay đổi tư thế; hãy kiểm tra mốc thời gian do AI đề xuất. Video tối đa 100 MB.</p>
             {referenceAnalysis && referenceVideoUrl && (
               <section className="reference-segment-editor" aria-label="Xem và chỉnh các đoạn động tác">
                 <div className="reference-segment-editor-heading">

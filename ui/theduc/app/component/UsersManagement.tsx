@@ -312,7 +312,7 @@ export function UsersManagement({ query, setQuery, notify, operatorUserId }: Use
               )}
               <div className="student-form-row">
                 <label>Email
-                  <input name="email" type="email" required maxLength={254} defaultValue={editingUser?.email ?? ""} placeholder="ten.hd.ma@tlu.com.vn" />
+                  <input name="email" type="email" required maxLength={254} defaultValue={editingUser?.email ?? ""} placeholder="ten.hd.ma@hau.com.vn" />
                 </label>
                 <label>Số điện thoại
                   <input name="soDienThoai" maxLength={20} defaultValue={editingUser?.soDienThoai ?? ""} placeholder="0901234567" />

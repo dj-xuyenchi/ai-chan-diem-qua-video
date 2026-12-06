@@ -174,14 +174,12 @@ public class LopHocServiceImpl implements LopHocService {
 			String huongDan,
 			String hanNop,
 			int soDongTac,
-			int aiNguongDatPercent,
 			String dongTacMauJson,
 			MultipartFile video,
 			Long giaoVienId) throws IOException {
 		LopHoc lopHoc = layLopCuaGiaoVien(lopHocId, giaoVienId);
 		kiemTraTieuDe(tieuDe);
 		kiemTraSoDongTac(soDongTac);
-		kiemTraNguongDat(aiNguongDatPercent);
 		List<ReferenceMovementResponse> dongTacMau = parseDongTacMau(dongTacMauJson, soDongTac);
 		kiemTraVideo(video);
 		LocalDateTime deadline = parseDeadline(hanNop);
@@ -204,7 +202,6 @@ public class LopHocServiceImpl implements LopHocService {
 			baiTap.setLoaiVideo(video.getContentType());
 			baiTap.setKichThuocVideo(video.getSize());
 			baiTap.setGiaoVienId(giaoVienId);
-			baiTap.setAiNguongDatPercent(aiNguongDatPercent);
 			baiTap.setAiDongTacMauJson(serialize(referenceAnalysis.movements()));
 			baiTap.setAiMoTaDongTacMau(referenceAnalysis.explanation());
 			BaiTapVideo saved = baiTapVideoRepository.saveAndFlush(baiTap);
@@ -248,14 +245,8 @@ public class LopHocServiceImpl implements LopHocService {
 	}
 
 	private void kiemTraSoDongTac(int soDongTac) {
-		if (soDongTac < 5 || soDongTac > 6) {
-			throw badRequest("Số động tác phải là 5 hoặc 6");
-		}
-	}
-
-	private void kiemTraNguongDat(int nguongDatPercent) {
-		if (!List.of(50, 60, 70).contains(nguongDatPercent)) {
-			throw badRequest("Ngưỡng đạt phải là 50%, 60% hoặc 70%");
+		if (soDongTac != 5) {
+			throw badRequest("Bài tập phải có đúng 5 động tác");
 		}
 	}
 
@@ -302,8 +293,7 @@ public class LopHocServiceImpl implements LopHocService {
 				AiDanhGiaResponse evaluation = aiVideoScoringService.evaluate(
 						baiTap.getVideoPath(),
 						baiNop.getVideoPath(),
-						referenceMovements(baiTap),
-						nguongDatPercent(baiTap));
+						referenceMovements(baiTap));
 				baiNop.setDanhGiaAi(DanhGiaAiVideo.from(evaluation, serialize(evaluation.movements())));
 				baiNop.setTrangThaiAi("DA_DANH_GIA");
 			} catch (ResponseStatusException exception) {
@@ -367,7 +357,7 @@ public class LopHocServiceImpl implements LopHocService {
 		AiDanhGiaResponse evaluation =
 				aiVideoScoringService.evaluate(
 						baiTap.getVideoPath(), baiNop.getVideoPath(),
-						referenceMovements(baiTap), nguongDatPercent(baiTap));
+						referenceMovements(baiTap));
 		baiNop.setDanhGiaAi(DanhGiaAiVideo.from(evaluation, serialize(evaluation.movements())));
 		baiNop.setTrangThaiAi("DA_DANH_GIA");
 		baiNop.setLoiDanhGiaAi(null);
@@ -450,13 +440,8 @@ public class LopHocServiceImpl implements LopHocService {
 				.tenGiaoVien(giaoVien.getHoTen())
 				.aiDongTacMau(referenceMovements(baiTap))
 				.aiMoTaDongTacMau(baiTap.getAiMoTaDongTacMau())
-				.aiNguongDatPercent(nguongDatPercent(baiTap))
 				.baiNop(submissions)
 				.build();
-	}
-
-	private int nguongDatPercent(BaiTapVideo baiTap) {
-		return baiTap.getAiNguongDatPercent() == null ? 70 : baiTap.getAiNguongDatPercent();
 	}
 
 	private BaiNopVideoResponse toBaiNopResponse(BaiNopVideo baiNop, Long currentUserId) {

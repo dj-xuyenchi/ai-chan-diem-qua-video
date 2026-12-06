@@ -67,7 +67,6 @@ export type MovementScore = {
   similarityPercent: number;
   pointsAwarded: number;
   maxPoints: number;
-  passThresholdPercent: number | null;
   focus: string;
   explanation: string;
 };
@@ -85,6 +84,5 @@ export type VideoAssignment = {
   tenGiaoVien: string;
   aiDongTacMau: ReferenceMovement[] | null;
   aiMoTaDongTacMau: string | null;
-  aiNguongDatPercent: number;
   baiNop: VideoSubmission[];
 };

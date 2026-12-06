@@ -9,7 +9,6 @@ public record MovementScoreResponse(
 		double similarityPercent,
 		double pointsAwarded,
 		double maxPoints,
-		Double passThresholdPercent,
 		String focus,
 		String explanation) {
 }

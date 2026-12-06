@@ -3,6 +3,7 @@ package com.theduc.ai.service.impl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -129,7 +130,7 @@ class LopHocServiceImplTest {
 	@Test
 	void submissionRunsAiAndReturnsTheSavedSuggestionWithoutGrading() throws Exception {
 		stubSubmissionDependencies();
-		when(aiVideoScoringService.evaluate("reference.video", "submission.video", List.of(), 70))
+		when(aiVideoScoringService.evaluate("reference.video", "submission.video", List.of()))
 				.thenReturn(evaluation);
 
 		BaiTapVideoResponse response = service.nopBai(1L, 2L, video(), 20L);
@@ -142,7 +143,7 @@ class LopHocServiceImplTest {
 	@Test
 	void aiFailureKeepsTheSubmissionAndReturnsRetryableFailureState() throws Exception {
 		stubSubmissionDependencies();
-		when(aiVideoScoringService.evaluate("reference.video", "submission.video", List.of(), 70))
+		when(aiVideoScoringService.evaluate("reference.video", "submission.video", List.of()))
 				.thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Python chưa sẵn sàng"));
 
 		BaiTapVideoResponse response = service.nopBai(1L, 2L, video(), 20L);
@@ -169,12 +170,26 @@ class LopHocServiceImplTest {
 	}
 
 	@Test
+	void teacherCannotPreviewSixReferenceMovements() {
+		LopHoc classroom = new LopHoc("TLU001", "Lớp thử", 10L);
+		classroom.setId(1L);
+		when(lopHocRepository.findById(1L)).thenReturn(Optional.of(classroom));
+
+		ResponseStatusException exception = assertThrows(
+				ResponseStatusException.class,
+				() -> service.phanTichVideoMau(1L, 6, video(), 10L));
+
+		assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+	}
+
+	@Test
 	void storedMovementDetailsRemainReadableAfterRemovingLegacySpeedFields() throws Exception {
 		String legacyJson = """
 				[{"movementNumber":1,"passed":true,"similarityPercent":90.0,
 				"pointsAwarded":2.0,"maxPoints":2.0,"referenceDurationSeconds":2.0,
 				"submissionDurationSeconds":2.1,"speedDifferencePercent":5.0,
-				"speedAssessment":"SIMILAR","focus":"toàn thân","explanation":"Đạt"}]
+				"speedAssessment":"SIMILAR","passThresholdPercent":70.0,
+				"focus":"toàn thân","explanation":"Đạt"}]
 				""";
 
 		List<MovementScoreResponse> movements = new ObjectMapper().readValue(
@@ -182,7 +197,6 @@ class LopHocServiceImplTest {
 
 		assertEquals(1, movements.size());
 		assertEquals(90.0, movements.get(0).similarityPercent());
-		assertNull(movements.get(0).passThresholdPercent());
 		assertEquals("Đạt", movements.get(0).explanation());
 	}
 
@@ -201,14 +215,13 @@ class LopHocServiceImplTest {
 		});
 
 		BaiTapVideoResponse response = service.taoBaiTap(
-				1L, "Bài tập", "", "", 5, 60,
+				1L, "Bài tập", "", "", 5,
 				new tools.jackson.databind.ObjectMapper().writeValueAsString(referenceMovements),
 				video(), 10L);
 
 		verify(aiVideoScoringService).analyzeReference("reference.video", 5, referenceMovements);
 		assertEquals(5, response.getAiDongTacMau().size());
 		assertEquals("Phân tích mẫu", response.getAiMoTaDongTacMau());
-		assertEquals(60, response.getAiNguongDatPercent());
 	}
 
 	private void stubSubmissionDependencies() throws Exception {
