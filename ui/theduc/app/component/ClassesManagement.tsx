@@ -775,7 +775,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
                             {expanded && (
                               <div className="review-submission-detail">
                                 <p className="classroom-video-caption">{submission.tenVideo}</p>
-                                <video className="classroom-video classroom-submission-video" controls preload="metadata" crossOrigin="use-credentials" src={videoSource(submission.videoUrl)}>
+                                <video key={`${submission.id}-${submission.ngayNop}`} className="classroom-video classroom-submission-video" controls preload="metadata" crossOrigin="use-credentials" src={videoSource(submission.videoUrl)}>
                                   Trình duyệt không hỗ trợ phát video.
                                 </video>
                                 {submission.nhanXet && <p className="submission-feedback">Nhận xét hiện tại: {submission.nhanXet}</p>}

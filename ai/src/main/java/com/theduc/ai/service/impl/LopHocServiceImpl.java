@@ -2,6 +2,7 @@ package com.theduc.ai.service.impl;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 
@@ -53,6 +54,8 @@ public class LopHocServiceImpl implements LopHocService {
 	private static final System.Logger LOGGER = System.getLogger(LopHocServiceImpl.class.getName());
 	private static final String GIAO_VIEN = "GIAO_VIEN";
 	private static final String HOC_SINH = "HOC_SINH";
+	private static final DateTimeFormatter VIDEO_VERSION_FORMAT =
+			DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSSSSSSSS");
     private static final Logger log = LoggerFactory.getLogger(LopHocServiceImpl.class);
 
     private final LopHocRepository lopHocRepository;
@@ -454,7 +457,8 @@ public class LopHocServiceImpl implements LopHocService {
 				.tenVideo(baiNop.getTenVideo())
 				.videoUrl("/api/lop-hoc/" + layLopIdCuaBaiTap(baiNop.getBaiTapId())
 						+ "/bai-tap/" + baiNop.getBaiTapId()
-						+ "/bai-nop/" + baiNop.getId() + "/video")
+						+ "/bai-nop/" + baiNop.getId() + "/video?v="
+						+ baiNop.getNgayNop().format(VIDEO_VERSION_FORMAT))
 				.ngayNop(baiNop.getNgayNop())
 				.diem(baiNop.getDiem())
 				.nhanXet(baiNop.getNhanXet())

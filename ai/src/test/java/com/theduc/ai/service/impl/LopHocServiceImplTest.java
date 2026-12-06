@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -141,6 +143,23 @@ class LopHocServiceImplTest {
 	}
 
 	@Test
+	void resubmissionUpdatesVideoAndReturnsVersionedPlaybackUrl() throws Exception {
+		BaiNopVideo existingSubmission = new BaiNopVideo();
+		existingSubmission.setId(30L);
+		existingSubmission.setVideoPath("old-submission.video");
+		existingSubmission.setNgayNop(LocalDateTime.now().minusDays(1));
+		stubSubmissionDependencies(existingSubmission);
+		when(aiVideoScoringService.evaluate("reference.video", "submission.video", List.of()))
+				.thenReturn(evaluation);
+
+		BaiTapVideoResponse response = service.nopBai(1L, 2L, video(), 20L);
+
+		assertEquals("submission.video", existingSubmission.getVideoPath());
+		assertTrue(response.getBaiNop().get(0).getVideoUrl().contains("/video?v="));
+		verify(videoStorageService).delete("old-submission.video");
+	}
+
+	@Test
 	void aiFailureKeepsTheSubmissionAndReturnsRetryableFailureState() throws Exception {
 		stubSubmissionDependencies();
 		when(aiVideoScoringService.evaluate("reference.video", "submission.video", List.of()))
@@ -225,9 +244,14 @@ class LopHocServiceImplTest {
 	}
 
 	private void stubSubmissionDependencies() throws Exception {
+		stubSubmissionDependencies(null);
+	}
+
+	private void stubSubmissionDependencies(BaiNopVideo existingSubmission) throws Exception {
 		when(thanhVienLopRepository.existsByLopHocIdAndHocSinhId(1L, 20L)).thenReturn(true);
 		when(baiTapVideoRepository.findById(2L)).thenReturn(Optional.of(assignment));
-		when(baiNopVideoRepository.findByBaiTapIdAndHocSinhId(2L, 20L)).thenReturn(Optional.empty());
+		when(baiNopVideoRepository.findByBaiTapIdAndHocSinhId(2L, 20L))
+				.thenReturn(Optional.ofNullable(existingSubmission));
 		when(videoStorageService.store(any())).thenReturn("submission.video");
 		when(baiNopVideoRepository.saveAndFlush(any())).thenAnswer(invocation -> {
 			BaiNopVideo submission = invocation.getArgument(0);
