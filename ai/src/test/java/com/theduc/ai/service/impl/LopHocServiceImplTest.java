@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -23,13 +24,17 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import com.theduc.ai.dto.AiDanhGiaResponse;
 import com.theduc.ai.dto.BaiTapVideoResponse;
+import com.theduc.ai.dto.ChamDiemBangDiemRequest;
 import com.theduc.ai.dto.ReferenceAnalysisResponse;
 import com.theduc.ai.dto.ReferenceMovementResponse;
 import com.theduc.ai.entity.BaiNopVideo;
 import com.theduc.ai.entity.BaiTapVideo;
+import com.theduc.ai.entity.DiemBaiTap;
 import com.theduc.ai.entity.NguoiDung;
 import com.theduc.ai.entity.LopHoc;
+import com.theduc.ai.entity.ThanhVienLop;
 import com.theduc.ai.repository.BaiNopVideoRepository;
+import com.theduc.ai.repository.DiemBaiTapRepository;
 import com.theduc.ai.repository.BaiTapVideoRepository;
 import com.theduc.ai.repository.LopHocRepository;
 import com.theduc.ai.repository.NguoiDungRepository;
@@ -63,6 +68,9 @@ class LopHocServiceImplTest {
 	private BaiNopVideoRepository baiNopVideoRepository;
 
 	@Mock
+	private DiemBaiTapRepository diemBaiTapRepository;
+
+	@Mock
 	private NguoiDungRepository nguoiDungRepository;
 
 	@Mock
@@ -90,6 +98,7 @@ class LopHocServiceImplTest {
 				thanhVienLopRepository,
 				baiTapVideoRepository,
 				baiNopVideoRepository,
+				diemBaiTapRepository,
 				nguoiDungRepository,
 				videoStorageService,
 				aiVideoScoringService,
@@ -217,6 +226,92 @@ class LopHocServiceImplTest {
 		assertEquals(1, movements.size());
 		assertEquals(90.0, movements.get(0).similarityPercent());
 		assertEquals("Đạt", movements.get(0).explanation());
+	}
+
+	@Test
+	void teacherCanSaveAZeroGradeForAStudentWhoHasNotSubmitted() {
+		LopHoc classroom = new LopHoc("TLU001", "Lớp thử", 10L);
+		classroom.setId(1L);
+		when(lopHocRepository.findById(1L)).thenReturn(Optional.of(classroom));
+		when(baiTapVideoRepository.findById(2L)).thenReturn(Optional.of(assignment));
+		when(thanhVienLopRepository.findAllByLopHocIdOrderByNgayThamGiaAsc(1L))
+				.thenReturn(List.of(new ThanhVienLop(1L, 20L)));
+		when(diemBaiTapRepository.findByBaiTapIdAndHocSinhId(2L, 20L)).thenReturn(Optional.empty());
+		when(diemBaiTapRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+		when(baiNopVideoRepository.findByBaiTapIdAndHocSinhId(2L, 20L)).thenReturn(Optional.empty());
+
+		var response = service.chamDiemBangDiem(
+				1L, 2L, List.of(new ChamDiemBangDiemRequest(20L, 0.0, "")), 10L);
+
+		assertEquals(1, response.size());
+		assertEquals(2L, response.get(0).baiTapId());
+		assertEquals(20L, response.get(0).hocSinhId());
+		assertEquals(0.0, response.get(0).diem());
+		verify(diemBaiTapRepository).save(any(DiemBaiTap.class));
+	}
+
+	@Test
+	void gradebookUpdatesTheExistingSubmissionAndSavesItsGradeRecord() {
+		LopHoc classroom = new LopHoc("TLU001", "Lớp thử", 10L);
+		classroom.setId(1L);
+		BaiNopVideo submission = new BaiNopVideo();
+		submission.setId(30L);
+		submission.setBaiTapId(2L);
+		submission.setHocSinhId(20L);
+		when(lopHocRepository.findById(1L)).thenReturn(Optional.of(classroom));
+		when(baiTapVideoRepository.findById(2L)).thenReturn(Optional.of(assignment));
+		when(thanhVienLopRepository.findAllByLopHocIdOrderByNgayThamGiaAsc(1L))
+				.thenReturn(List.of(new ThanhVienLop(1L, 20L)));
+		when(diemBaiTapRepository.findByBaiTapIdAndHocSinhId(2L, 20L)).thenReturn(Optional.empty());
+		when(diemBaiTapRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+		when(baiNopVideoRepository.findByBaiTapIdAndHocSinhId(2L, 20L)).thenReturn(Optional.of(submission));
+		when(baiNopVideoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		var response = service.chamDiemBangDiem(
+				1L, 2L, List.of(new ChamDiemBangDiemRequest(20L, 8.5, "Tốt")), 10L);
+
+		assertEquals(1, response.size());
+		assertEquals(8.5, response.get(0).diem());
+		assertEquals(8.5, submission.getDiem());
+		assertEquals("Tốt", submission.getNhanXet());
+		verify(baiNopVideoRepository).save(submission);
+		verify(diemBaiTapRepository).save(any(DiemBaiTap.class));
+	}
+
+	@Test
+	void teacherCannotGradeAStudentOutsideTheClassFromTheGradebook() {
+		LopHoc classroom = new LopHoc("TLU001", "Lớp thử", 10L);
+		classroom.setId(1L);
+		when(lopHocRepository.findById(1L)).thenReturn(Optional.of(classroom));
+		when(baiTapVideoRepository.findById(2L)).thenReturn(Optional.of(assignment));
+		when(thanhVienLopRepository.findAllByLopHocIdOrderByNgayThamGiaAsc(1L))
+				.thenReturn(List.of(new ThanhVienLop(1L, 21L)));
+
+		ResponseStatusException exception = assertThrows(
+				ResponseStatusException.class,
+				() -> service.chamDiemBangDiem(
+						1L, 2L, List.of(new ChamDiemBangDiemRequest(20L, 0.0, "")), 10L));
+
+		assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+	}
+
+	@Test
+	void gradebookRejectsAnIncompleteRosterBeforeSavingAnyGrades() {
+		LopHoc classroom = new LopHoc("TLU001", "Lớp thử", 10L);
+		classroom.setId(1L);
+		when(lopHocRepository.findById(1L)).thenReturn(Optional.of(classroom));
+		when(baiTapVideoRepository.findById(2L)).thenReturn(Optional.of(assignment));
+		when(thanhVienLopRepository.findAllByLopHocIdOrderByNgayThamGiaAsc(1L))
+				.thenReturn(List.of(new ThanhVienLop(1L, 20L), new ThanhVienLop(1L, 21L)));
+
+		ResponseStatusException exception = assertThrows(
+				ResponseStatusException.class,
+				() -> service.chamDiemBangDiem(
+						1L, 2L, List.of(new ChamDiemBangDiemRequest(20L, 8.0, "")), 10L));
+
+		assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+		verify(diemBaiTapRepository, never()).save(any(DiemBaiTap.class));
+		verify(baiNopVideoRepository, never()).save(any(BaiNopVideo.class));
 	}
 
 	@Test

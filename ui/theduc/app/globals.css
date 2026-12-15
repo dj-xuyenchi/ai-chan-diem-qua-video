@@ -634,6 +634,57 @@ td { height: 53px; border-top: 1px solid #f1f1f5; color: #737582; font-size: 10p
 .movement-evaluation-list p { margin: 0; color: #646574; font-size: 9px; line-height: 1.5; }
 .movement-evaluation-list small, .movement-scoring-rule { margin: 0; color: #9293a0; font-size: 8px; line-height: 1.5; }
 .movement-scoring-rule { padding-top: 2px; }
+.gradebook-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gradebook-page { display: grid; gap: 15px; }
+.gradebook-page .assignment-review-header { padding: 16px 18px; }
+.gradebook-page .assignment-review-header p { max-width: 760px; }
+.gradebook-page .assignment-review-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.gradebook-tabs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 1px 5px; }
+.gradebook-tab { display: grid; flex: 0 0 190px; gap: 5px; min-height: 88px; padding: 11px 12px; border: 1px solid #e9e9ef; border-radius: 8px; background: #fff; color: #555663; text-align: left; cursor: pointer; }
+.gradebook-tab > span { color: #9697a3; font-size: 8px; font-weight: 700; letter-spacing: .45px; text-transform: uppercase; }
+.gradebook-tab strong { overflow: hidden; color: #494a57; font-size: 10px; line-height: 1.4; text-overflow: ellipsis; }
+.gradebook-tab small { color: #92939f; font-size: 8px; }
+.gradebook-tab-active { border-color: #9c91ed; background: #f7f5ff; box-shadow: 0 0 0 1px #9c91ed; }
+.gradebook-tab-active > span { color: #6b5ed3; }
+.gradebook-assignment-header { align-items: flex-start; }
+.gradebook-reference-panel { gap: 10px; }
+.gradebook-reference-panel .classroom-video { max-height: 300px; }
+.gradebook-reference-note { white-space: pre-wrap; line-height: 1.5; }
+.gradebook-panel { display: grid; gap: 12px; padding: 15px; }
+.gradebook-toolbar { display: flex; justify-content: space-between; gap: 10px; }
+.gradebook-search { display: flex; width: min(100%, 430px); height: 36px; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid #e9e9ef; border-radius: 6px; background: #fff; color: #999aa6; }
+.gradebook-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: #555663; font-size: 10px; }
+.gradebook-search input::placeholder { color: #a7a8b2; }
+.gradebook-toolbar select { min-width: 170px; height: 36px; padding: 0 10px; border: 1px solid #e9e9ef; border-radius: 6px; background: #fff; color: #555663; font-size: 10px; }
+.gradebook-table-scroll { overflow-x: auto; }
+.gradebook-table { width: 100%; min-width: 950px; border-collapse: collapse; }
+.gradebook-table th { height: 38px; padding: 0 11px; background: #fafafe; color: #9697a3; font-size: 8px; font-weight: 650; letter-spacing: .45px; text-align: left; }
+.gradebook-table td { padding: 10px 11px; border-bottom: 1px solid #f0f0f4; color: #555663; font-size: 9px; vertical-align: middle; }
+.gradebook-table tbody tr:last-child td { border-bottom: 0; }
+.gradebook-secondary { display: block; margin-top: 4px; color: #999aa6; font-size: 8px; }
+.gradebook-assignment { display: block; max-width: 210px; color: #494a57; line-height: 1.4; }
+.gradebook-video-button { min-height: 29px; padding: 0 9px; font-size: 9px; }
+.gradebook-no-video { color: #a17b48; font-size: 9px; }
+.gradebook-score-field { display: flex; width: 96px; align-items: center; gap: 5px; color: #999aa6; }
+.gradebook-score-field input { width: 68px; height: 32px; padding: 0 7px; border: 1px solid #e9e9ef; border-radius: 6px; color: #444552; font-size: 10px; }
+.gradebook-score-field input:focus { border-color: #a79ef2; outline: 0; box-shadow: 0 0 0 2px #f1efff; }
+.gradebook-status { display: inline-flex; padding: 5px 8px; border-radius: 5px; background: #edf8f1; color: #4d9b6c; font-size: 8px; white-space: nowrap; }
+.gradebook-status-missing { background: #fff6e8; color: #a87938; }
+.gradebook-pagination { padding-top: 8px; }
+.gradebook-finalize-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 14px; border: 1px solid #e9e6fb; border-radius: 8px; background: #faf9ff; }
+.gradebook-finalize-bar > div { display: grid; gap: 4px; }
+.gradebook-finalize-bar strong { color: #454552; font-size: 10px; }
+.gradebook-finalize-bar span { color: #898a97; font-size: 9px; }
+.gradebook-finalize-bar .button { flex: 0 0 auto; }
+.grade-confirm-details { display: grid; gap: 10px; }
+.grade-confirm-details > div { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid #efeff4; border-radius: 7px; background: #fbfbfd; }
+.grade-confirm-details > div > span { color: #92939f; font-size: 9px; }
+.grade-confirm-details > div > strong { color: #484956; font-size: 10px; }
+.grade-confirm-details .grade-confirm-score { color: #6558d4; font-size: 16px; }
+.grade-confirm-details > p { margin: 0; padding: 10px 12px; border-radius: 7px; background: #fff8ec; color: #95662e; font-size: 9px; line-height: 1.5; }
+.grade-video-modal { width: min(100%, 700px); }
+.gradebook-preview-video { max-height: min(58vh, 470px); }
+.grade-video-modal .modal-actions { margin-top: 12px; }
 @media (max-width: 640px) {
   .classroom-assignment { padding: 13px; }
   .classroom-assignment-heading { flex-direction: column; }
@@ -648,6 +699,13 @@ td { height: 53px; border-top: 1px solid #f1f1f5; color: #737582; font-size: 10p
   .video-submit-form { align-items: stretch; flex-direction: column; }
   .grade-form { grid-template-columns: 1fr; }
   .grade-form .button { width: 100%; }
+  .gradebook-heading-actions, .gradebook-toolbar { align-items: stretch; flex-direction: column; }
+  .gradebook-heading-actions .button, .gradebook-search, .gradebook-toolbar select { width: 100%; }
+  .gradebook-page .assignment-review-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gradebook-panel { padding: 10px; }
+  .gradebook-pagination { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .gradebook-finalize-bar { align-items: stretch; flex-direction: column; }
+  .gradebook-finalize-bar .button { width: 100%; }
 }
 @media (max-width: 520px) {
   .auth-page { padding: 20px 14px 56px; }

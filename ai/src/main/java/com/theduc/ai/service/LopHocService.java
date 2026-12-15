@@ -9,6 +9,8 @@ import com.theduc.ai.dto.ReferenceAnalysisResponse;
 import com.theduc.ai.dto.BaiTapVideoResponse;
 import com.theduc.ai.dto.AiDanhGiaResponse;
 import com.theduc.ai.dto.LopHocResponse;
+import com.theduc.ai.dto.DiemBangDiemResponse;
+import com.theduc.ai.dto.ChamDiemBangDiemRequest;
 
 public interface LopHocService {
 
@@ -23,6 +25,11 @@ public interface LopHocService {
 	LopHocResponse xoaHocSinh(Long lopHocId, Long hocSinhId, Long giaoVienId);
 
 	List<BaiTapVideoResponse> layBaiTap(Long lopHocId, Long nguoiDungId, String loaiNguoiDung);
+
+	List<DiemBangDiemResponse> layBangDiem(Long lopHocId, Long giaoVienId);
+
+	List<DiemBangDiemResponse> chamDiemBangDiem(
+			Long lopHocId, Long baiTapId, List<ChamDiemBangDiemRequest> diemHocSinh, Long giaoVienId);
 
 	ReferenceAnalysisResponse phanTichVideoMau(
 			Long lopHocId, int soDongTac, MultipartFile video, Long giaoVienId) throws IOException;

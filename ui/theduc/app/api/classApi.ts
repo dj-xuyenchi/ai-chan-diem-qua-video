@@ -1,5 +1,5 @@
 import { API_BASE_URL } from "../config/api";
-import type { AiVideoEvaluation, Classroom, ReferenceAnalysis, ReferenceMovement, VideoAssignment } from "../domain/Classroom";
+import type { AiVideoEvaluation, Classroom, GradebookEntry, ReferenceAnalysis, ReferenceMovement, VideoAssignment } from "../domain/Classroom";
 import { apiRequest } from "./apiRequest";
 
 const endpoint = `${API_BASE_URL}/lop-hoc`;
@@ -29,6 +29,21 @@ export function removeClassroomStudent(classId: number, studentId: number) {
 
 export function getAssignments(classId: number) {
   return apiRequest<VideoAssignment[]>(`${endpoint}/${classId}/bai-tap`);
+}
+
+export function getGradebook(classId: number) {
+  return apiRequest<GradebookEntry[]>(`${endpoint}/${classId}/bang-diem`);
+}
+
+export function gradeClassroomStudents(
+  classId: number,
+  assignmentId: number,
+  grades: { hocSinhId: number; diem: number; nhanXet: string }[],
+) {
+  return apiRequest<GradebookEntry[]>(
+    `${endpoint}/${classId}/bang-diem/${assignmentId}`,
+    { method: "POST", body: JSON.stringify(grades) },
+  );
 }
 
 export function analyzeAssignmentVideo(classId: number, video: File) {

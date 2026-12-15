@@ -8,16 +8,18 @@ import {
   createAssignment,
   createClassroom,
   evaluateSubmission,
+  getGradebook,
   getAssignments,
   getClassroom,
   getClassrooms,
+  gradeClassroomStudents,
   gradeSubmission,
   removeClassroomStudent,
   submitAssignment,
 } from "../api/classApi";
 import { getUsers } from "../api/userApi";
 import { API_BASE_URL } from "../config/api";
-import type { AiVideoEvaluation, Classroom, ClassroomMember, ReferenceAnalysis, ReferenceMovement, VideoAssignment, VideoSubmission } from "../domain/Classroom";
+import type { AiVideoEvaluation, Classroom, ClassroomMember, GradebookEntry, ReferenceAnalysis, ReferenceMovement, VideoAssignment, VideoSubmission } from "../domain/Classroom";
 import type { UserKind, UserRecord } from "../domain/User";
 import { formatDate } from "../utils/date";
 import { Icon } from "./Icon";
@@ -28,6 +30,20 @@ type ClassesManagementProps = {
   notify: (message: string) => void;
   target?: { classId: number; studentId?: number; assignmentId?: number } | null;
   onTargetHandled?: () => void;
+};
+
+type GradebookRow = {
+  assignment: VideoAssignment;
+  student: ClassroomMember;
+  submission: VideoSubmission | undefined;
+  savedScore: number | null;
+  savedFeedback: string;
+};
+
+type PendingGradebook = {
+  assignment: VideoAssignment;
+  grades: { hocSinhId: number; diem: number; nhanXet: string }[];
+  missingCount: number;
 };
 
 const PAGE_SIZE = 20;
@@ -87,8 +103,12 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Đã xảy ra lỗi. Vui lòng thử lại.";
 }
 
-function loadClassData(classId: number) {
-  return Promise.all([getClassroom(classId), getAssignments(classId)]);
+function loadClassData(classId: number, isTeacher: boolean) {
+  return Promise.all([
+    getClassroom(classId),
+    getAssignments(classId),
+    isTeacher ? getGradebook(classId) : Promise.resolve([]),
+  ]);
 }
 
 export function ClassesManagement({ role, notify, target, onTargetHandled }: ClassesManagementProps) {
@@ -97,7 +117,16 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
   const [selectedClass, setSelectedClass] = useState<Classroom | null>(null);
   const [focusedStudentId, setFocusedStudentId] = useState<number | null>(null);
   const [assignments, setAssignments] = useState<VideoAssignment[]>([]);
+  const [gradeRecords, setGradeRecords] = useState<GradebookEntry[]>([]);
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<number | null>(null);
+  const [gradebookOpen, setGradebookOpen] = useState(false);
+  const [gradebookAssignmentId, setGradebookAssignmentId] = useState<number | null>(null);
+  const [gradebookQuery, setGradebookQuery] = useState("");
+  const [gradebookStatus, setGradebookStatus] = useState("all");
+  const [gradebookPage, setGradebookPage] = useState(1);
+  const [gradebookDrafts, setGradebookDrafts] = useState<Record<string, string>>({});
+  const [pendingGradebook, setPendingGradebook] = useState<PendingGradebook | null>(null);
+  const [gradeVideo, setGradeVideo] = useState<GradebookRow | null>(null);
   const [expandedSubmissionId, setExpandedSubmissionId] = useState<number | null>(null);
   const [submissionQuery, setSubmissionQuery] = useState("");
   const [aiEvaluations, setAiEvaluations] = useState<Record<number, AiVideoEvaluation>>({});
@@ -174,6 +203,51 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
   const eligibleStudents = students.filter(
     (student) => !selectedClass?.hocSinh.some((member) => member.id === student.id),
   );
+  const gradebookRows = useMemo<GradebookRow[]>(() => {
+    if (!selectedClass) return [];
+    const savedGrades = new Map(
+      gradeRecords.map((record) => [`${record.baiTapId}:${record.hocSinhId}`, record]),
+    );
+    return assignments.flatMap((assignment) =>
+      selectedClass.hocSinh.map((student) => {
+        const submission = assignment.baiNop.find((item) => item.hocSinhId === student.id);
+        const grade = savedGrades.get(`${assignment.id}:${student.id}`);
+        return {
+          assignment,
+          student,
+          submission,
+          savedScore: grade?.diem ?? submission?.diem ?? null,
+          savedFeedback: grade?.nhanXet ?? submission?.nhanXet ?? "",
+        };
+      }),
+    );
+  }, [assignments, gradeRecords, selectedClass]);
+  const activeGradebookAssignment = assignments.find((assignment) => assignment.id === gradebookAssignmentId)
+    ?? assignments[0]
+    ?? null;
+  const activeGradebookRows = useMemo(
+    () => gradebookRows.filter((row) => row.assignment.id === activeGradebookAssignment?.id),
+    [activeGradebookAssignment?.id, gradebookRows],
+  );
+  const filteredGradebookRows = useMemo(() => {
+    const normalizedQuery = gradebookQuery.trim().toLocaleLowerCase("vi");
+    return activeGradebookRows.filter((row) => {
+      const matchesQuery = `${row.student.hoTen} ${row.student.maSinhVien}`
+        .toLocaleLowerCase("vi")
+        .includes(normalizedQuery);
+      const matchesStatus = gradebookStatus === "all"
+        || (gradebookStatus === "pending" && !!row.submission && row.savedScore === null)
+        || (gradebookStatus === "missing" && !row.submission)
+        || (gradebookStatus === "graded" && row.savedScore !== null);
+      return matchesQuery && matchesStatus;
+    });
+  }, [activeGradebookRows, gradebookQuery, gradebookStatus]);
+  const gradebookPageCount = Math.max(1, Math.ceil(filteredGradebookRows.length / PAGE_SIZE));
+  const currentGradebookPage = Math.min(gradebookPage, gradebookPageCount);
+  const visibleGradebookRows = filteredGradebookRows.slice(
+    (currentGradebookPage - 1) * PAGE_SIZE,
+    currentGradebookPage * PAGE_SIZE,
+  );
 
   const openClass = useCallback(async (
     classroom: Classroom,
@@ -183,7 +257,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     if (openingClassId !== null) return;
     setOpeningClassId(classroom.id);
     try {
-      const [details, loadedAssignments] = await loadClassData(classroom.id);
+      const [details, loadedAssignments, loadedGrades] = await loadClassData(classroom.id, isTeacher);
       setError("");
       setSelectedClass(details);
       setFocusedStudentId(focusStudentId ?? null);
@@ -193,12 +267,14 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
       setMemberPage(focusIndex >= 0 ? Math.floor(focusIndex / PAGE_SIZE) + 1 : 1);
       setSelectedAssignmentId(assignmentId ?? null);
       setAssignments(loadedAssignments);
+      setGradeRecords(loadedGrades);
+      setGradebookOpen(false);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
       setOpeningClassId(null);
     }
-  }, [openingClassId]);
+  }, [isTeacher, openingClassId]);
 
   useEffect(() => {
     if (!target || !classrooms.length) return;
@@ -207,7 +283,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     let active = true;
     const loadTargetClass = async () => {
       try {
-        const [details, loadedAssignments] = await loadClassData(classroom.id);
+        const [details, loadedAssignments, loadedGrades] = await loadClassData(classroom.id, isTeacher);
         if (!active) return;
         setError("");
         setSelectedClass(details);
@@ -218,6 +294,8 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
         setMemberPage(focusIndex >= 0 ? Math.floor(focusIndex / PAGE_SIZE) + 1 : 1);
         setSelectedAssignmentId(target.assignmentId ?? null);
         setAssignments(loadedAssignments);
+        setGradeRecords(loadedGrades);
+        setGradebookOpen(false);
       } catch (cause) {
         if (active) setError(errorMessage(cause));
       } finally {
@@ -228,17 +306,19 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     return () => {
       active = false;
     };
-  }, [classrooms, onTargetHandled, target]);
+  }, [classrooms, isTeacher, onTargetHandled, target]);
 
   async function refreshSelectedClass() {
     if (!selectedClass) return;
-    const [details, loadedAssignments] = await Promise.all([
+    const [details, loadedAssignments, loadedGrades] = await Promise.all([
       getClassroom(selectedClass.id),
       getAssignments(selectedClass.id),
+      isTeacher ? getGradebook(selectedClass.id) : Promise.resolve([]),
     ]);
     setSelectedClass(details);
     setClassrooms((current) => current.map((classroom) => classroom.id === details.id ? details : classroom));
     setAssignments(loadedAssignments);
+    setGradeRecords(loadedGrades);
   }
 
   async function saveClass(event: FormEvent<HTMLFormElement>) {
@@ -503,6 +583,75 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     }
   }
 
+  function gradebookDraftValue(row: GradebookRow) {
+    const key = `${row.assignment.id}:${row.student.id}`;
+    if (Object.prototype.hasOwnProperty.call(gradebookDrafts, key)) {
+      return gradebookDrafts[key];
+    }
+    if (row.savedScore !== null) return String(row.savedScore);
+    return row.submission ? "" : "0";
+  }
+
+  function requestGradeConfirmation() {
+    if (!activeGradebookAssignment) return;
+    const grades = activeGradebookRows.map((row) => {
+      const rawScore = gradebookDraftValue(row).trim();
+      return {
+        row,
+        rawScore,
+        score: Number(rawScore),
+      };
+    });
+    const invalidGrade = grades.find(({ rawScore, score }) =>
+      !rawScore || !Number.isFinite(score) || score < 0 || score > 10,
+    );
+    if (invalidGrade) {
+      setError(`Nhập điểm hợp lệ từ 0 đến 10 cho ${invalidGrade.row.student.hoTen} trước khi chốt.`);
+      return;
+    }
+    setError("");
+    setPendingGradebook({
+      assignment: activeGradebookAssignment,
+      grades: grades.map(({ row, score }) => ({
+        hocSinhId: row.student.id,
+        diem: score,
+        nhanXet: row.savedFeedback,
+      })),
+      missingCount: grades.filter(({ row }) => !row.submission).length,
+    });
+  }
+
+  async function confirmGradebook() {
+    if (!selectedClass || !pendingGradebook || saving) return;
+    const { assignment, grades } = pendingGradebook;
+    setSaving(true);
+    setBusyAction(`gradebook-${assignment.id}`);
+    setError("");
+    try {
+      await gradeClassroomStudents(
+        selectedClass.id,
+        assignment.id,
+        grades,
+      );
+      await refreshSelectedClass();
+      setPendingGradebook(null);
+      setGradebookDrafts((current) => {
+        const next = { ...current };
+        const prefix = `${assignment.id}:`;
+        for (const key of Object.keys(next)) {
+          if (key.startsWith(prefix)) delete next[key];
+        }
+        return next;
+      });
+      notify(`Đã chốt điểm bài "${assignment.tieuDe}" cho ${grades.length} học sinh.`);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setSaving(false);
+      setBusyAction(null);
+    }
+  }
+
   async function evaluateVideo(assignment: VideoAssignment, submission: VideoSubmission) {
     if (!selectedClass || evaluatingSubmissionId !== null) return;
     setEvaluatingSubmissionId(submission.id);
@@ -606,11 +755,192 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     }
   }
 
+  function renderGradebookPage() {
+    const assignment = activeGradebookAssignment;
+    const submittedCount = activeGradebookRows.filter((row) => row.submission).length;
+    const missingCount = activeGradebookRows.length - submittedCount;
+    const pendingCount = activeGradebookRows.filter((row) => row.submission && row.savedScore === null).length;
+    const gradedCount = activeGradebookRows.filter((row) => row.savedScore !== null).length;
+
+    return (
+      <section className="gradebook-page">
+        <button className="class-back-button" type="button" onClick={() => { setGradebookOpen(false); setError(""); }}>
+          <Icon name="back" size={17} /> Danh sách lớp và bài tập
+        </button>
+        {assignments.length === 0 || selectedClass?.hocSinh.length === 0 ? (
+          <div className="class-empty-state">
+            {assignments.length === 0 ? "Lớp chưa có bài tập." : "Lớp chưa có học sinh."}
+          </div>
+        ) : (
+          <>
+            <header className="assignment-review-header">
+              <div>
+                <span className="class-detail-kicker">CHẤM ĐIỂM TOÀN LỚP · {selectedClass?.maLop}</span>
+                <h2>{selectedClass?.tenLop}</h2>
+                <p>Chọn tab bài tập, xem video bài mẫu, nhập điểm cho cả lớp rồi xác nhận một lần.</p>
+              </div>
+            </header>
+            <div className="gradebook-tabs" role="tablist" aria-label="Bài tập cần chấm">
+              {assignments.map((item, index) => {
+                const submitted = item.baiNop.length;
+                const selected = item.id === assignment?.id;
+                return (
+                  <button
+                    className={`gradebook-tab${selected ? " gradebook-tab-active" : ""}`}
+                    id={`gradebook-tab-${item.id}`}
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={`gradebook-panel-${item.id}`}
+                    onClick={() => {
+                      setGradebookAssignmentId(item.id);
+                      setGradebookPage(1);
+                      setGradebookQuery("");
+                      setGradebookStatus("all");
+                      setError("");
+                    }}
+                  >
+                    <span>Bài {index + 1}</span>
+                    <strong>{item.tieuDe}</strong>
+                    <small>{submitted}/{selectedClass?.hocSinh.length ?? 0} đã nộp</small>
+                  </button>
+                );
+              })}
+            </div>
+            {assignment && (
+              <>
+                <header className="assignment-review-header gradebook-assignment-header">
+                  <div>
+                    <span className="class-detail-kicker">BÀI TẬP · {formatDate(assignment.ngayTao)}</span>
+                    <h2>{assignment.tieuDe}</h2>
+                    <p>{assignment.huongDan || "Không có hướng dẫn bổ sung."}</p>
+                  </div>
+                  <span className="assignment-deadline">Hạn nộp: {formatDateTime(assignment.hanNop)}</span>
+                </header>
+                <section
+                  className="panel assignment-reference-panel gradebook-reference-panel"
+                  id={`gradebook-panel-${assignment.id}`}
+                  role="tabpanel"
+                  aria-labelledby={`gradebook-tab-${assignment.id}`}
+                >
+                  <div><h3>Video bài mẫu</h3><p>{assignment.tenVideo} · Giáo viên {assignment.tenGiaoVien}</p></div>
+                  <video className="classroom-video" controls preload="metadata" crossOrigin="use-credentials" src={videoSource(assignment.videoUrl)}>
+                    Trình duyệt không hỗ trợ phát video.
+                  </video>
+                  {assignment.aiMoTaDongTacMau && <p className="gradebook-reference-note">{assignment.aiMoTaDongTacMau}</p>}
+                </section>
+                <div className="assignment-review-stats">
+                  <article><strong>{activeGradebookRows.length}</strong><span>Học sinh trong lớp</span></article>
+                  <article><strong>{submittedCount}</strong><span>Đã nộp video</span></article>
+                  <article><strong>{missingCount}</strong><span>Chưa nộp · mặc định 0</span></article>
+                  <article><strong>{pendingCount}</strong><span>Đã nộp · chờ chấm</span></article>
+                  <article><strong>{gradedCount}</strong><span>Đã có điểm</span></article>
+                </div>
+                <section className="panel gradebook-panel">
+                  <div className="gradebook-toolbar">
+                    <label className="gradebook-search">
+                      <Icon name="search" size={15} />
+                      <input
+                        aria-label="Tìm học sinh"
+                        placeholder="Tìm theo tên hoặc mã sinh viên..."
+                        value={gradebookQuery}
+                        onChange={(event) => { setGradebookQuery(event.target.value); setGradebookPage(1); }}
+                      />
+                    </label>
+                    <select
+                      aria-label="Lọc trạng thái chấm"
+                      value={gradebookStatus}
+                      onChange={(event) => { setGradebookStatus(event.target.value); setGradebookPage(1); }}
+                    >
+                      <option value="all">Tất cả trạng thái</option>
+                      <option value="pending">Đã nộp · chờ chấm</option>
+                      <option value="missing">Chưa nộp</option>
+                      <option value="graded">Đã có điểm</option>
+                    </select>
+                  </div>
+                  {visibleGradebookRows.length ? (
+                    <>
+                      <div className="table-scroll gradebook-table-scroll">
+                        <table className="student-table gradebook-table">
+                          <thead>
+                            <tr><th>STT</th><th>HỌC SINH</th><th>NGÀY NỘP</th><th>VIDEO BÀI LÀM</th><th>ĐIỂM / 10</th><th>TRẠNG THÁI</th></tr>
+                          </thead>
+                          <tbody>
+                            {visibleGradebookRows.map((row, index) => {
+                              const key = `${row.assignment.id}:${row.student.id}`;
+                              const status = row.submission
+                                ? row.savedScore === null ? "Chờ chấm" : "Đã chấm"
+                                : row.savedScore === null ? "Chưa nộp" : "Chưa nộp · đã chốt";
+                              return (
+                                <tr key={key}>
+                                  <td>{(currentGradebookPage - 1) * PAGE_SIZE + index + 1}</td>
+                                  <td><strong className="student-name">{row.student.hoTen}</strong><small className="gradebook-secondary">{row.student.maSinhVien}</small></td>
+                                  <td>{row.submission ? formatDateTime(row.submission.ngayNop) : "—"}</td>
+                                  <td>
+                                    {row.submission ? (
+                                      <button className="button button-secondary gradebook-video-button" type="button" onClick={() => setGradeVideo(row)}>
+                                        <Icon name="video" size={14} /> Xem video
+                                      </button>
+                                    ) : <span className="gradebook-no-video">Chưa nộp video</span>}
+                                  </td>
+                                  <td>
+                                    <label className="gradebook-score-field">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max="10"
+                                        step="0.1"
+                                        aria-label={`Điểm ${row.student.hoTen}`}
+                                        value={gradebookDraftValue(row)}
+                                        onChange={(event) => setGradebookDrafts((current) => ({ ...current, [key]: event.target.value }))}
+                                      />
+                                      <span>/10</span>
+                                    </label>
+                                  </td>
+                                  <td><span className={`gradebook-status${row.submission ? "" : " gradebook-status-missing"}`}>{status}</span></td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="table-footer gradebook-pagination">
+                        <span>Hiển thị {(currentGradebookPage - 1) * PAGE_SIZE + 1}–{Math.min(currentGradebookPage * PAGE_SIZE, filteredGradebookRows.length)} trong {filteredGradebookRows.length} học sinh</span>
+                        <div>
+                          <button type="button" aria-label="Trang học sinh trước" disabled={currentGradebookPage === 1} onClick={() => setGradebookPage(currentGradebookPage - 1)}><Icon name="chevron" size={13} className="previous-chevron" /></button>
+                          <span className="page-number">{currentGradebookPage} / {gradebookPageCount}</span>
+                          <button type="button" aria-label="Trang học sinh sau" disabled={currentGradebookPage === gradebookPageCount} onClick={() => setGradebookPage(currentGradebookPage + 1)}><Icon name="chevron" size={13} /></button>
+                        </div>
+                      </div>
+                    </>
+                  ) : <div className="class-empty-state">Không có học sinh phù hợp với bộ lọc.</div>}
+                  <div className="gradebook-finalize-bar">
+                    <div><strong>Chốt điểm cho toàn bộ {activeGradebookRows.length} học sinh</strong><span>Học sinh chưa nộp đang được điền sẵn 0 điểm.</span></div>
+                    <button
+                      className="button button-primary"
+                      type="button"
+                      disabled={saving || activeGradebookRows.length === 0}
+                      onClick={requestGradeConfirmation}
+                    >
+                      {busyAction === `gradebook-${assignment.id}` && <ButtonSpinner />}
+                      Xác nhận điểm cả lớp
+                    </button>
+                  </div>
+                </section>
+              </>
+            )}
+          </>
+        )}
+      </section>
+    );
+  }
+
   if (selectedClass) {
     const activeAssignment = assignments.find((assignment) => assignment.id === selectedAssignmentId) ?? null;
     return (
       <section className="class-detail-page">
-        <button className="class-back-button" onClick={() => { setSelectedClass(null); setSelectedAssignmentId(null); setAssignments([]); setError(""); }}>
+        <button className="class-back-button" onClick={() => { setSelectedClass(null); setSelectedAssignmentId(null); setGradebookOpen(false); setAssignments([]); setGradeRecords([]); setError(""); }}>
           <Icon name="back" size={17} /> Danh sách lớp
         </button>
         <div className="class-detail-heading">
@@ -631,6 +961,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
         {error && <div className="class-error" role="alert">{error}</div>}
 
         {selectedAssignmentId === null ? (
+          gradebookOpen ? renderGradebookPage() : (
           <>
         <section className="panel classroom-members-panel">
           <div className="students-heading">
@@ -659,7 +990,17 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
 
         <div className="class-assignment-heading">
           <div><h3>Bài tập video</h3><p>{isTeacher ? "Thêm video hướng dẫn, xem bài nộp và chấm điểm." : "Nộp video và xem bài làm của các bạn trong lớp."}</p></div>
-          {isTeacher && <button className="button button-primary" onClick={() => { setReferenceAnalysis(null); setReferenceBoundaryDrafts({}); selectReferenceVideo(null); setError(""); setAssignmentModalOpen(true); }}><Icon name="plus" size={16} /> Thêm bài tập</button>}
+          {isTeacher && <div className="gradebook-heading-actions">
+            <button className="button button-secondary" type="button" onClick={() => {
+              setGradebookOpen(true);
+              setGradebookAssignmentId(assignments[0]?.id ?? null);
+              setGradebookQuery("");
+              setGradebookStatus("all");
+              setGradebookPage(1);
+              setError("");
+            }}><Icon name="edit" size={15} /> Chấm toàn lớp</button>
+            <button className="button button-primary" onClick={() => { setReferenceAnalysis(null); setReferenceBoundaryDrafts({}); selectReferenceVideo(null); setError(""); setAssignmentModalOpen(true); }}><Icon name="plus" size={16} /> Thêm bài tập</button>
+          </div>}
         </div>
         {assignments.length ? (
           <div className="classroom-assignment-list">
@@ -691,6 +1032,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
           </div>
         ) : <div className="class-empty-state">{isTeacher ? "Lớp chưa có bài tập video." : "Lớp chưa có bài tập được giao."}</div>}
           </>
+          )
         ) : activeAssignment ? (
           <section className="assignment-review-page">
             <button className="class-back-button" type="button" onClick={() => { setSelectedAssignmentId(null); setExpandedSubmissionId(null); setError(""); }}>
@@ -847,6 +1189,8 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
         {classModalOpen && renderClassModal()}
         {studentModalOpen && renderStudentModal()}
         {assignmentModalOpen && renderAssignmentModal()}
+        {pendingGradebook && renderGradeConfirmationModal()}
+        {gradeVideo && renderGradeVideoModal()}
       </section>
     );
   }
@@ -937,6 +1281,62 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
               </button>
             </div>
           </form>
+        </section>
+      </div>
+    );
+  }
+
+  function renderGradeConfirmationModal() {
+    if (!pendingGradebook) return null;
+    const { assignment, grades, missingCount } = pendingGradebook;
+    const scoreValues = grades.map((grade) => grade.diem);
+    const scoreRange = `${Math.min(...scoreValues)}–${Math.max(...scoreValues)}/10`;
+    return (
+      <div className="modal-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setPendingGradebook(null); }}>
+        <section className="member-modal student-modal grade-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="grade-confirm-title">
+          <div className="modal-heading">
+            <div>
+              <span className="modal-icon"><Icon name="edit" size={19} /></span>
+              <div><h2 id="grade-confirm-title">Chốt điểm cả lớp?</h2><p>Điểm sẽ được lưu chính thức cho toàn bộ học sinh của bài tập này.</p></div>
+            </div>
+            <button className="subtle-icon-button" aria-label="Đóng" onClick={() => setPendingGradebook(null)} disabled={saving}><Icon name="close" /></button>
+          </div>
+          {error && <div className="class-error" role="alert">{error}</div>}
+          <div className="grade-confirm-details">
+            <div><span>Bài tập</span><strong>{assignment.tieuDe}</strong></div>
+            <div><span>Số học sinh được chốt</span><strong>{grades.length} học sinh</strong></div>
+            <div><span>Khoảng điểm trong danh sách</span><strong className="grade-confirm-score">{scoreRange}</strong></div>
+            {missingCount > 0 && <p>{missingCount} học sinh chưa nộp video sẽ nhận điểm 0 theo mặc định.</p>}
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="button button-secondary" onClick={() => setPendingGradebook(null)} disabled={saving}>Kiểm tra lại</button>
+            <button type="button" className="button button-primary" onClick={() => void confirmGradebook()} disabled={saving}>
+              {saving && <ButtonSpinner />}{saving ? "Đang chốt..." : "Xác nhận điểm cả lớp"}
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  function renderGradeVideoModal() {
+    if (!gradeVideo?.submission) return null;
+    const { assignment, student, submission } = gradeVideo;
+    return (
+      <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setGradeVideo(null); }}>
+        <section className="member-modal student-modal grade-video-modal" role="dialog" aria-modal="true" aria-labelledby="grade-video-title">
+          <div className="modal-heading">
+            <div>
+              <span className="modal-icon"><Icon name="video" size={19} /></span>
+              <div><h2 id="grade-video-title">Video bài làm</h2><p>{student.hoTen} · {assignment.tieuDe}</p></div>
+            </div>
+            <button className="subtle-icon-button" aria-label="Đóng video" onClick={() => setGradeVideo(null)}><Icon name="close" /></button>
+          </div>
+          <p className="classroom-video-caption">{submission.tenVideo} · {formatDateTime(submission.ngayNop)}</p>
+          <video className="classroom-video gradebook-preview-video" controls preload="metadata" crossOrigin="use-credentials" src={videoSource(submission.videoUrl)}>
+            Trình duyệt không hỗ trợ phát video.
+          </video>
+          <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setGradeVideo(null)}>Đóng</button></div>
         </section>
       </div>
     );

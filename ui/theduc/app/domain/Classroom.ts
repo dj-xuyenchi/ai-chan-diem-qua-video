@@ -33,6 +33,14 @@ export type VideoSubmission = {
   loiDanhGiaAi: string | null;
 };
 
+export type GradebookEntry = {
+  baiTapId: number;
+  hocSinhId: number;
+  diem: number;
+  nhanXet: string | null;
+  ngayCham: string;
+};
+
 export type AiVideoEvaluation = {
   similarityPercent: number;
   suggestedScore: number;

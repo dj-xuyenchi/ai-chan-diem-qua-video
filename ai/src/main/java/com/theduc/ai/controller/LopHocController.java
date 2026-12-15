@@ -29,6 +29,8 @@ import com.theduc.ai.dto.BaiTapVideoResponse;
 import com.theduc.ai.dto.AiDanhGiaResponse;
 import com.theduc.ai.dto.ChamDiemRequest;
 import com.theduc.ai.dto.LopHocResponse;
+import com.theduc.ai.dto.DiemBangDiemResponse;
+import com.theduc.ai.dto.ChamDiemBangDiemRequest;
 import com.theduc.ai.dto.ReferenceAnalysisResponse;
 import com.theduc.ai.dto.TaoLopHocRequest;
 import com.theduc.ai.dto.ThemHocSinhRequest;
@@ -96,6 +98,26 @@ public class LopHocController {
 			HttpServletRequest request) {
 		HttpSession session = laySession(request);
 		return lopHocService.layBaiTap(lopHocId, userId(session), userRole(session));
+	}
+
+	@GetMapping("/{lopHocId}/bang-diem")
+	public List<DiemBangDiemResponse> layBangDiem(
+			@PathVariable Long lopHocId,
+			HttpServletRequest request) {
+		return lopHocService.layBangDiem(lopHocId, giaoVienId(request));
+	}
+
+	@PostMapping("/{lopHocId}/bang-diem/{baiTapId}")
+	public List<DiemBangDiemResponse> chamDiemBangDiem(
+			@PathVariable Long lopHocId,
+			@PathVariable Long baiTapId,
+			@RequestBody List<ChamDiemBangDiemRequest> body,
+			HttpServletRequest request) {
+		if (body == null || body.isEmpty()) {
+			throw badRequest("Thông tin chấm điểm không hợp lệ");
+		}
+		return lopHocService.chamDiemBangDiem(
+				lopHocId, baiTapId, body, giaoVienId(request));
 	}
 
 	@PostMapping(

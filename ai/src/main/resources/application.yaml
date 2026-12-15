@@ -4,7 +4,7 @@ spring:
 
   datasource:
     url: jdbc:mysql://localhost:3306/theduc
-    username: tuyenbv
+    username: root
     password: "1231234"
     driver-class-name: com.mysql.cj.jdbc.Driver
 

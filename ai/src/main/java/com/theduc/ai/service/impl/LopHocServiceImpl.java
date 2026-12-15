@@ -4,7 +4,10 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,18 +28,22 @@ import com.theduc.ai.constant.LoaiNguoiDung;
 import com.theduc.ai.dto.AiDanhGiaResponse;
 import com.theduc.ai.dto.BaiNopVideoResponse;
 import com.theduc.ai.dto.BaiTapVideoResponse;
+import com.theduc.ai.dto.ChamDiemBangDiemRequest;
 import com.theduc.ai.dto.HocSinhLopResponse;
 import com.theduc.ai.dto.LopHocResponse;
+import com.theduc.ai.dto.DiemBangDiemResponse;
 import com.theduc.ai.dto.MovementScoreResponse;
 import com.theduc.ai.dto.ReferenceAnalysisResponse;
 import com.theduc.ai.dto.ReferenceMovementResponse;
 import com.theduc.ai.entity.BaiNopVideo;
 import com.theduc.ai.entity.BaiTapVideo;
 import com.theduc.ai.entity.DanhGiaAiVideo;
+import com.theduc.ai.entity.DiemBaiTap;
 import com.theduc.ai.entity.LopHoc;
 import com.theduc.ai.entity.NguoiDung;
 import com.theduc.ai.entity.ThanhVienLop;
 import com.theduc.ai.repository.BaiNopVideoRepository;
+import com.theduc.ai.repository.DiemBaiTapRepository;
 import com.theduc.ai.repository.BaiTapVideoRepository;
 import com.theduc.ai.repository.LopHocRepository;
 import com.theduc.ai.repository.NguoiDungRepository;
@@ -62,6 +69,7 @@ public class LopHocServiceImpl implements LopHocService {
 	private final ThanhVienLopRepository thanhVienLopRepository;
 	private final BaiTapVideoRepository baiTapVideoRepository;
 	private final BaiNopVideoRepository baiNopVideoRepository;
+	private final DiemBaiTapRepository diemBaiTapRepository;
 	private final NguoiDungRepository nguoiDungRepository;
 	private final VideoStorageService videoStorageService;
 	private final AiVideoScoringService aiVideoScoringService;
@@ -154,6 +162,73 @@ public class LopHocServiceImpl implements LopHocService {
 		return baiTaps.stream()
 				.map(baiTap -> toBaiTapResponse(baiTap, baiNops, nguoiDungId))
 				.toList();
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public List<DiemBangDiemResponse> layBangDiem(Long lopHocId, Long giaoVienId) {
+		layLopCuaGiaoVien(lopHocId, giaoVienId);
+		List<Long> baiTapIds = baiTapVideoRepository.findAllByLopHocIdOrderByNgayTaoDesc(lopHocId).stream()
+				.map(BaiTapVideo::getId)
+				.toList();
+		List<Long> hocSinhIds = thanhVienLopRepository.findAllByLopHocIdOrderByNgayThamGiaAsc(lopHocId).stream()
+				.map(ThanhVienLop::getHocSinhId)
+				.toList();
+		if (baiTapIds.isEmpty() || hocSinhIds.isEmpty()) {
+			return List.of();
+		}
+		return diemBaiTapRepository.findAllByBaiTapIdInAndHocSinhIdIn(baiTapIds, hocSinhIds).stream()
+				.map(this::toDiemBangDiemResponse)
+				.toList();
+	}
+
+	@Override
+	public List<DiemBangDiemResponse> chamDiemBangDiem(
+			Long lopHocId, Long baiTapId, List<ChamDiemBangDiemRequest> diemHocSinh, Long giaoVienId) {
+		layLopCuaGiaoVien(lopHocId, giaoVienId);
+		layBaiTap(lopHocId, baiTapId);
+		if (diemHocSinh == null || diemHocSinh.isEmpty()) {
+			throw badRequest("Danh sách điểm không được để trống");
+		}
+
+		Set<Long> hocSinhTrongLop = thanhVienLopRepository
+				.findAllByLopHocIdOrderByNgayThamGiaAsc(lopHocId).stream()
+				.map(ThanhVienLop::getHocSinhId)
+				.collect(java.util.stream.Collectors.toSet());
+		Set<Long> hocSinhDuocCham = new HashSet<>();
+		for (ChamDiemBangDiemRequest diemHocSinhRequest : diemHocSinh) {
+			if (diemHocSinhRequest == null || diemHocSinhRequest.hocSinhId() == null
+					|| !hocSinhDuocCham.add(diemHocSinhRequest.hocSinhId())) {
+				throw badRequest("Danh sách học sinh chấm điểm không hợp lệ hoặc bị trùng");
+			}
+			if (!hocSinhTrongLop.contains(diemHocSinhRequest.hocSinhId())) {
+				throw notFound("Không tìm thấy học sinh trong lớp");
+			}
+			kiemTraDiem(diemHocSinhRequest.diem(), diemHocSinhRequest.nhanXet());
+		}
+		if (!hocSinhDuocCham.equals(hocSinhTrongLop)) {
+			throw badRequest("Cần xác nhận điểm cho toàn bộ học sinh trong lớp");
+		}
+
+		List<DiemBangDiemResponse> savedGrades = new ArrayList<>(diemHocSinh.size());
+		for (ChamDiemBangDiemRequest diemHocSinhRequest : diemHocSinh) {
+			DiemBaiTap diemBaiTap = luuDiemBangDiem(
+					baiTapId,
+					diemHocSinhRequest.hocSinhId(),
+					diemHocSinhRequest.diem(),
+					diemHocSinhRequest.nhanXet(),
+					giaoVienId);
+			baiNopVideoRepository.findByBaiTapIdAndHocSinhId(baiTapId, diemHocSinhRequest.hocSinhId())
+					.ifPresent(baiNop -> {
+						baiNop.setDiem(diemBaiTap.getDiem());
+						baiNop.setNhanXet(diemBaiTap.getNhanXet());
+						baiNop.setNgayCham(diemBaiTap.getNgayCham());
+						baiNop.setGiaoVienChamId(giaoVienId);
+						baiNopVideoRepository.save(baiNop);
+					});
+			savedGrades.add(toDiemBangDiemResponse(diemBaiTap));
+		}
+		return savedGrades;
 	}
 
 	@Override
@@ -289,6 +364,7 @@ public class LopHocServiceImpl implements LopHocService {
 		baiNop.setLoiDanhGiaAi(null);
 		try {
 			baiNopVideoRepository.saveAndFlush(baiNop);
+			diemBaiTapRepository.deleteByBaiTapIdAndHocSinhId(baiTapId, hocSinhId);
 			if (previousPath != null) {
 				videoStorageService.delete(previousPath);
 			}
@@ -344,6 +420,7 @@ public class LopHocServiceImpl implements LopHocService {
 		baiNop.setNgayCham(LocalDateTime.now());
 		baiNop.setGiaoVienChamId(giaoVienId);
 		baiNopVideoRepository.save(baiNop);
+		luuDiemBangDiem(baiTapId, baiNop.getHocSinhId(), diem, nhanXet, giaoVienId);
 		List<BaiNopVideo> baiNops = baiNopVideoRepository.findAllByBaiTapIdInOrderByNgayNopDesc(List.of(baiTapId));
 		return toBaiTapResponse(layBaiTap(lopHocId, baiTapId), baiNops, giaoVienId);
 	}
@@ -488,6 +565,37 @@ public class LopHocServiceImpl implements LopHocService {
 		} catch (RuntimeException exception) {
 			throw new IllegalStateException("Không thể lưu dữ liệu phân tích động tác AI", exception);
 		}
+	}
+
+	private void kiemTraDiem(Double diem, String nhanXet) {
+		if (diem == null || !Double.isFinite(diem) || diem < 0 || diem > 10) {
+			throw badRequest("Điểm phải nằm trong khoảng từ 0 đến 10");
+		}
+		if (nhanXet != null && nhanXet.length() > 2000) {
+			throw badRequest("Nhận xét không được vượt quá 2000 ký tự");
+		}
+	}
+
+	private DiemBaiTap luuDiemBangDiem(
+			Long baiTapId, Long hocSinhId, Double diem, String nhanXet, Long giaoVienId) {
+		DiemBaiTap diemBaiTap = diemBaiTapRepository.findByBaiTapIdAndHocSinhId(baiTapId, hocSinhId)
+				.orElseGet(DiemBaiTap::new);
+		diemBaiTap.setBaiTapId(baiTapId);
+		diemBaiTap.setHocSinhId(hocSinhId);
+		diemBaiTap.setDiem(diem);
+		diemBaiTap.setNhanXet(nhanXet == null ? "" : nhanXet.trim());
+		diemBaiTap.setGiaoVienChamId(giaoVienId);
+		diemBaiTap.setNgayCham(LocalDateTime.now());
+		return diemBaiTapRepository.save(diemBaiTap);
+	}
+
+	private DiemBangDiemResponse toDiemBangDiemResponse(DiemBaiTap diemBaiTap) {
+		return new DiemBangDiemResponse(
+				diemBaiTap.getBaiTapId(),
+				diemBaiTap.getHocSinhId(),
+				diemBaiTap.getDiem(),
+				diemBaiTap.getNhanXet(),
+				diemBaiTap.getNgayCham());
 	}
 
 	private AiDanhGiaResponse aiEvaluationResponse(DanhGiaAiVideo evaluation) {
