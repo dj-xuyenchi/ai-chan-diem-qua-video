@@ -38,6 +38,8 @@ public interface LopHocService {
 			Long lopHocId, String tieuDe, String huongDan, String hanNop, int soDongTac,
 			String dongTacMauJson, MultipartFile video, Long giaoVienId) throws IOException;
 
+	BaiTapVideoResponse giaHanBaiTap(Long lopHocId, Long baiTapId, String hanNop, Long giaoVienId);
+
 	BaiTapVideoResponse nopBai(Long lopHocId, Long baiTapId, MultipartFile video, Long hocSinhId)
 			throws IOException;
 

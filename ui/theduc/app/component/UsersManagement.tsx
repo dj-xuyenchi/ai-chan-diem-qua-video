@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { createUser, deleteUser, getUsers, updateUser } from "../api/userApi";
 import type { UserKind, UserMutation, UserRecord } from "../domain/User";
-import { formatDate } from "../utils/date";
+import { formatDate, todayDate } from "../utils/date";
+import { generateStudentEmail } from "../utils/studentEmail";
 import { Icon } from "./Icon";
 
 type UsersManagementProps = {
@@ -36,6 +37,7 @@ export function UsersManagement({ query, setQuery, notify, operatorUserId }: Use
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
+  const [newStudentName, setNewStudentName] = useState("");
   const [userToDelete, setUserToDelete] = useState<UserRecord | null>(null);
   const [newAccountCredential, setNewAccountCredential] = useState<{ email: string; password: string } | null>(null);
 
@@ -104,6 +106,7 @@ export function UsersManagement({ query, setQuery, notify, operatorUserId }: Use
 
   function openModal(user?: UserRecord) {
     setEditingUser(user ?? null);
+    setNewStudentName(user?.hoTen ?? "");
     setModalOpen(true);
   }
 
@@ -119,10 +122,23 @@ export function UsersManagement({ query, setQuery, notify, operatorUserId }: Use
 
     const formData = new FormData(event.currentTarget);
     const password = String(formData.get("matKhau") ?? "");
+    const hoTen = String(formData.get("hoTen") ?? "").trim();
+    const ngaySinh = String(formData.get("ngaySinh") ?? "");
+    if (activeKind === "HOC_SINH" && ngaySinh > todayDate()) {
+      notify("Ngày sinh không được nằm trong tương lai.");
+      return;
+    }
+    const email = activeKind === "HOC_SINH" && !editingUser
+      ? generateStudentEmail(hoTen, users)
+      : String(formData.get("email") ?? "").trim();
+    if (activeKind === "HOC_SINH" && !email) {
+      notify("Nhập họ tên hợp lệ để tạo email sinh viên.");
+      return;
+    }
     const payload: UserMutation = {
-      hoTen: String(formData.get("hoTen") ?? "").trim(),
-      ngaySinh: String(formData.get("ngaySinh") ?? ""),
-      email: String(formData.get("email") ?? "").trim(),
+      hoTen,
+      ngaySinh,
+      email,
       soDienThoai: String(formData.get("soDienThoai") ?? "").trim(),
       gioiTinh: String(formData.get("gioiTinh") ?? "KHAC") as UserRecord["gioiTinh"],
       ...(password ? { matKhau: password } : {}),
@@ -194,7 +210,11 @@ export function UsersManagement({ query, setQuery, notify, operatorUserId }: Use
                 aria-label="Tìm người dùng"
               />
             </label>
-            <button className="button button-primary" onClick={() => openModal()}>
+            <button
+              className="button button-primary"
+              disabled={activeKind === "HOC_SINH" && (loading || !!loadError)}
+              onClick={() => openModal()}
+            >
               <Icon name="plus" size={16} /> Thêm {kindLabels[activeKind].toLocaleLowerCase("vi")}
             </button>
           </div>
@@ -303,7 +323,15 @@ export function UsersManagement({ query, setQuery, notify, operatorUserId }: Use
             </div>
             <form onSubmit={saveUser}>
               <label>Họ và tên
-                <input name="hoTen" required maxLength={100} defaultValue={editingUser?.hoTen ?? ""} placeholder="Ví dụ: Nguyễn Minh Anh" autoFocus />
+                <input
+                  name="hoTen"
+                  required
+                  maxLength={100}
+                  defaultValue={editingUser?.hoTen ?? ""}
+                  placeholder="Ví dụ: Nguyễn Minh Anh"
+                  autoFocus
+                  onChange={(event) => setNewStudentName(event.target.value)}
+                />
               </label>
               {activeKind === "HOC_SINH" && (
                 <label>Mã sinh viên
@@ -312,7 +340,20 @@ export function UsersManagement({ query, setQuery, notify, operatorUserId }: Use
               )}
               <div className="student-form-row">
                 <label>Email
-                  <input name="email" type="email" required maxLength={254} defaultValue={editingUser?.email ?? ""} placeholder="ten.hd.ma@hau.com.vn" />
+                  {activeKind === "HOC_SINH" && !editingUser ? (
+                    <>
+                      <input
+                        name="email"
+                        type="email"
+                        value={generateStudentEmail(newStudentName, users)}
+                        readOnly
+                        placeholder="Tự tạo theo họ tên"
+                      />
+                      <small className="password-help">Email được tạo tự động; số thứ tự tăng nếu trùng.</small>
+                    </>
+                  ) : (
+                    <input name="email" type="email" required maxLength={254} defaultValue={editingUser?.email ?? ""} placeholder="ten.hd.ma@hau.com.vn" />
+                  )}
                 </label>
                 <label>Số điện thoại
                   <input name="soDienThoai" maxLength={20} defaultValue={editingUser?.soDienThoai ?? ""} placeholder="0901234567" />
@@ -320,7 +361,13 @@ export function UsersManagement({ query, setQuery, notify, operatorUserId }: Use
               </div>
               <div className="student-form-row">
                 <label>Ngày sinh
-                  <input name="ngaySinh" type="date" required defaultValue={editingUser?.ngaySinh ?? ""} />
+                  <input
+                    name="ngaySinh"
+                    type="date"
+                    required
+                    max={activeKind === "HOC_SINH" ? todayDate() : undefined}
+                    defaultValue={editingUser?.ngaySinh ?? ""}
+                  />
                 </label>
                 <label>Giới tính
                   <select name="gioiTinh" defaultValue={editingUser?.gioiTinh ?? "KHAC"}>

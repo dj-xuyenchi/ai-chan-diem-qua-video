@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import Image from "next/image";
 import type { AuthUser } from "../domain/AuthUser";
 
 type LoginScreenProps = {
@@ -17,8 +18,13 @@ type PasswordChangeProps = {
 function Brand() {
   return (
     <div className="auth-brand">
-      <span className="brand-mark"><span /><span /><span /><span /></span>
-      <span className="brand-name">form<span>club</span></span>
+      <span className="auth-brand-mark">
+        <Image src="/logo.png" alt="" width={54} height={54} className="auth-brand-logo" />
+      </span>
+      <span className="auth-brand-copy">
+        <span className="brand-name">HAU <span>LMS</span></span>
+        <small>ĐẠI HỌC KIẾN TRÚC HÀ NỘI</small>
+      </span>
     </div>
   );
 }
@@ -67,7 +73,7 @@ export function LoginScreen({ onLogin, initialError = "" }: LoginScreenProps) {
               maxLength={254}
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              placeholder="name@example.com"
+              placeholder="name@hau.com.vn"
               autoFocus
             />
           </label>
@@ -96,7 +102,7 @@ export function LoginScreen({ onLogin, initialError = "" }: LoginScreenProps) {
         </form>
         <p className="auth-security-note"><span /> Kết nối bảo mật · Mật khẩu được mã hóa an toàn</p>
       </section>
-      <footer className="auth-footer">© 2026 Formclub · Nền tảng quản lý học tập</footer>
+      <footer className="auth-footer">© 2026 HAU LMS · Nền tảng quản lý học tập</footer>
     </main>
   );
 }
@@ -179,7 +185,7 @@ export function ForcePasswordChangeScreen({ user, onChangePassword }: PasswordCh
         </form>
         <p className="auth-security-note"><span /> Mật khẩu chỉ lưu dưới dạng bản băm an toàn</p>
       </section>
-      <footer className="auth-footer">© 2026 Formclub · Nền tảng quản lý học tập</footer>
+      <footer className="auth-footer">© 2026 HAU LMS · Nền tảng quản lý học tập</footer>
     </main>
   );
 }

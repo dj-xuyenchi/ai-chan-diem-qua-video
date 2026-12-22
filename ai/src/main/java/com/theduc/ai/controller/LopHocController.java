@@ -16,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -28,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.theduc.ai.dto.BaiTapVideoResponse;
 import com.theduc.ai.dto.AiDanhGiaResponse;
 import com.theduc.ai.dto.ChamDiemRequest;
+import com.theduc.ai.dto.CapNhatHanNopRequest;
 import com.theduc.ai.dto.LopHocResponse;
 import com.theduc.ai.dto.DiemBangDiemResponse;
 import com.theduc.ai.dto.ChamDiemBangDiemRequest;
@@ -145,6 +147,19 @@ public class LopHocController {
 				lopHocId, tieuDe, huongDan, hanNop, soDongTac,
 				dongTacMauJson, video, giaoVienId(request));
 		return ResponseEntity.status(HttpStatus.CREATED).body(response);
+	}
+
+	@PatchMapping("/{lopHocId}/bai-tap/{baiTapId}/han-nop")
+	public BaiTapVideoResponse giaHanBaiTap(
+			@PathVariable Long lopHocId,
+			@PathVariable Long baiTapId,
+			@RequestBody CapNhatHanNopRequest body,
+			HttpServletRequest request) {
+		if (body == null) {
+			throw badRequest("Hạn nộp mới không hợp lệ");
+		}
+		return lopHocService.giaHanBaiTap(
+				lopHocId, baiTapId, body.hanNop(), giaoVienId(request));
 	}
 
 	@PostMapping(path = "/{lopHocId}/bai-tap/{baiTapId}/bai-nop", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

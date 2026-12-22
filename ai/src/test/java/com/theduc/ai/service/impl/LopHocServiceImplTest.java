@@ -338,6 +338,58 @@ class LopHocServiceImplTest {
 		assertEquals("Phân tích mẫu", response.getAiMoTaDongTacMau());
 	}
 
+	@Test
+	void teacherCanExtendAnAssignmentBeforeItsCurrentDeadline() {
+		LocalDateTime currentDeadline = LocalDateTime.now().plusDays(1);
+		LocalDateTime newDeadline = currentDeadline.plusDays(2);
+		assignment.setHanNop(currentDeadline);
+		LopHoc classroom = new LopHoc("TLU001", "Lớp thử", 10L);
+		classroom.setId(1L);
+		when(lopHocRepository.findById(1L)).thenReturn(Optional.of(classroom));
+		when(baiTapVideoRepository.findById(2L)).thenReturn(Optional.of(assignment));
+		when(baiTapVideoRepository.save(assignment)).thenReturn(assignment);
+		when(baiNopVideoRepository.findAllByBaiTapIdInOrderByNgayNopDesc(List.of(2L)))
+				.thenReturn(List.of());
+
+		BaiTapVideoResponse response = service.giaHanBaiTap(1L, 2L, newDeadline.toString(), 10L);
+
+		assertEquals(newDeadline, response.getHanNop());
+		verify(baiTapVideoRepository).save(assignment);
+	}
+
+	@Test
+	void teacherCannotExtendAnAssignmentAfterItsDeadline() {
+		assignment.setHanNop(LocalDateTime.now().minusMinutes(1));
+		LopHoc classroom = new LopHoc("TLU001", "Lớp thử", 10L);
+		classroom.setId(1L);
+		when(lopHocRepository.findById(1L)).thenReturn(Optional.of(classroom));
+		when(baiTapVideoRepository.findById(2L)).thenReturn(Optional.of(assignment));
+
+		ResponseStatusException exception = assertThrows(
+				ResponseStatusException.class,
+				() -> service.giaHanBaiTap(1L, 2L, LocalDateTime.now().plusDays(1).toString(), 10L));
+
+		assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+		verify(baiTapVideoRepository, never()).save(any(BaiTapVideo.class));
+	}
+
+	@Test
+	void teacherCannotShortenAnAssignmentDeadline() {
+		LocalDateTime currentDeadline = LocalDateTime.now().plusDays(2);
+		assignment.setHanNop(currentDeadline);
+		LopHoc classroom = new LopHoc("TLU001", "Lớp thử", 10L);
+		classroom.setId(1L);
+		when(lopHocRepository.findById(1L)).thenReturn(Optional.of(classroom));
+		when(baiTapVideoRepository.findById(2L)).thenReturn(Optional.of(assignment));
+
+		ResponseStatusException exception = assertThrows(
+				ResponseStatusException.class,
+				() -> service.giaHanBaiTap(1L, 2L, currentDeadline.minusDays(1).toString(), 10L));
+
+		assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+		verify(baiTapVideoRepository, never()).save(any(BaiTapVideo.class));
+	}
+
 	private void stubSubmissionDependencies() throws Exception {
 		stubSubmissionDependencies(null);
 	}

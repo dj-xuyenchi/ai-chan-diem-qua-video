@@ -23,7 +23,7 @@ import type { AiVideoEvaluation, Classroom, ClassroomMember, GradebookEntry, Ref
 import type { UserKind, UserRecord } from "../domain/User";
 import { formatDate } from "../utils/date";
 import { Icon } from "./Icon";
-import { createXlsxWorkbook } from "../utils/xlsxWorkbook";
+import { createXlsxWorkbook, type XlsxWorksheetData } from "../utils/xlsxWorkbook";
 
 type ClassesManagementProps = {
   role: UserKind;
@@ -46,13 +46,141 @@ type PendingGradebook = {
   missingCount: number;
 };
 
+const RESULT_EXPORT_HEADERS = [
+  "Mã lớp",
+  "Tên lớp",
+  "Mã học sinh",
+  "Họ tên học sinh",
+  "Email",
+  "Bài tập",
+  "Hạn nộp",
+  "Trạng thái nộp",
+  "Ngày nộp",
+  "Tên video",
+  "Điểm giáo viên (/10)",
+  "Nhận xét giáo viên",
+  "Trạng thái AI",
+  "Độ tương đồng (%)",
+  "Điểm AI đề xuất (/10)",
+  "Độ tin cậy AI (%)",
+  "Chi tiết AI / Lỗi đánh giá",
+  "Số động tác đạt",
+  "Số động tác chưa đạt",
+  "Chi tiết từng động tác",
+];
+const RESULT_EXPORT_COLUMN_WIDTHS = [
+  14, 24, 16, 24, 30, 30, 20, 15, 20, 30, 18, 36, 16, 17, 19, 18, 60, 16, 18, 70,
+];
 const PAGE_SIZE = 20;
 const MAX_VIDEO_SIZE = 100 * 1024 * 1024;
 const ASSIGNMENT_MOVEMENT_COUNT = 5;
 
+function buildAssignmentResultsSheet(
+  assignment: VideoAssignment,
+  classroom: Classroom,
+  gradebookRows: GradebookRow[],
+  aiEvaluations: Record<number, AiVideoEvaluation>,
+): XlsxWorksheetData {
+  const rows = gradebookRows
+    .filter((row) => row.assignment.id === assignment.id)
+    .map(({ student, submission, savedScore, savedFeedback }) => {
+      const evaluation = submission
+        ? aiEvaluations[submission.id] ?? submission.aiDanhGia
+        : null;
+      const aiStatus = !submission
+        ? "Chưa nộp"
+        : evaluation
+          ? "Đã phân tích"
+          : submission.trangThaiAi === "DANG_DANH_GIA"
+            ? "Đang đánh giá"
+            : submission.trangThaiAi === "LOI"
+              ? "Lỗi đánh giá"
+              : "Chưa đánh giá";
+      return [
+        classroom.maLop,
+        classroom.tenLop,
+        student.maSinhVien,
+        student.hoTen,
+        student.email,
+        assignment.tieuDe,
+        assignment.hanNop ?? "",
+        submission ? "Đã nộp" : "Chưa nộp",
+        submission?.ngayNop ?? "",
+        submission?.tenVideo ?? "",
+        savedScore ?? "",
+        savedFeedback,
+        aiStatus,
+        evaluation?.similarityPercent ?? "",
+        evaluation?.suggestedScore ?? "",
+        evaluation?.confidencePercent ?? "",
+        evaluation?.scoreBreakdown ?? submission?.loiDanhGiaAi ?? "",
+        evaluation?.correctMovementCount ?? "",
+        evaluation?.incorrectMovementCount ?? "",
+        evaluation?.movements.map((movement) =>
+          `Động tác ${movement.movementNumber}: ${movement.pointsAwarded}/${movement.maxPoints}; ${movement.explanation}`,
+        ).join("\n") ?? "",
+      ];
+    });
+
+  return {
+    name: assignment.tieuDe,
+    headers: RESULT_EXPORT_HEADERS,
+    rows,
+    columnWidths: RESULT_EXPORT_COLUMN_WIDTHS,
+  };
+}
+
+function safeFileNamePart(value: string) {
+  return value.replace(/[<>:"/\\|?*]/g, "_").replace(/[. ]+$/g, "").trim() || "ket-qua";
+}
+
+function downloadWorkbook(blob: Blob, fileName: string) {
+  const downloadUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = downloadUrl;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0);
+}
+
 function formatDateTime(value: string | null) {
   if (!value) return "Không giới hạn";
-  return new Date(value).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
+  const date = new Date(value);
+  const time = date.toLocaleTimeString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${time} ngày ${day} tháng ${month} năm ${date.getFullYear()}`;
+}
+
+function dateTimeLocalMin() {
+  const minimum = new Date();
+  minimum.setMinutes(minimum.getMinutes() + 1, 0, 0);
+  const localDate = new Date(minimum.getTime() - minimum.getTimezoneOffset() * 60_000);
+  return localDate.toISOString().slice(0, 16);
+}
+
+function deadlineValidationMessage(value: string) {
+  if (!value) return "";
+  const deadlineTime = new Date(value).getTime();
+  return Number.isFinite(deadlineTime) && deadlineTime > Date.now()
+    ? ""
+    : "Hạn nộp phải là một thời điểm trong tương lai.";
+}
+
+function parseScore(value: string): number | null {
+  const normalized = value.trim();
+  if (!/^(?:10(?:[,.]0)?|[0-9](?:[,.][0-9])?)$/.test(normalized)) return null;
+  return Number(normalized.replace(",", "."));
+}
+
+function formatScoreInput(value: number | null | undefined) {
+  return value == null ? "" : String(value).replace(".", ",");
 }
 
 function formatDuration(seconds: number) {
@@ -145,7 +273,10 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
   const [submissionPages, setSubmissionPages] = useState<Record<number, number>>({});
   const [classModalOpen, setClassModalOpen] = useState(false);
   const [studentModalOpen, setStudentModalOpen] = useState(false);
+  const [studentPickerQuery, setStudentPickerQuery] = useState("");
+  const [selectedStudentIds, setSelectedStudentIds] = useState<number[]>([]);
   const [assignmentModalOpen, setAssignmentModalOpen] = useState(false);
+  const [assignmentDeadlineWarning, setAssignmentDeadlineWarning] = useState("");
   const [referenceAnalysis, setReferenceAnalysis] = useState<ReferenceAnalysis | null>(null);
   const [referenceBoundaryDrafts, setReferenceBoundaryDrafts] = useState<Record<string, string>>({});
   const [referenceVideo, setReferenceVideo] = useState<File | null>(null);
@@ -202,6 +333,12 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
   const pageClassrooms = visibleClassrooms.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const eligibleStudents = students.filter(
     (student) => !selectedClass?.hocSinh.some((member) => member.id === student.id),
+  );
+  const normalizedStudentPickerQuery = studentPickerQuery.trim().toLocaleLowerCase("vi");
+  const filteredEligibleStudents = eligibleStudents.filter((student) =>
+    `${student.hoTen} ${student.maSinhVien ?? ""} ${student.email}`
+      .toLocaleLowerCase("vi")
+      .includes(normalizedStudentPickerQuery),
   );
   const gradebookRows = useMemo<GradebookRow[]>(() => {
     if (!selectedClass) return [];
@@ -346,8 +483,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
   async function addStudents(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedClass || saving) return;
-    const form = new FormData(event.currentTarget);
-    const hocSinhIds = form.getAll("hocSinhIds").map(Number);
+    const hocSinhIds = selectedStudentIds;
     if (hocSinhIds.length === 0) {
       setError("Chọn ít nhất một học sinh.");
       return;
@@ -360,6 +496,8 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
       setSelectedClass(classroom);
       setClassrooms((current) => current.map((item) => item.id === classroom.id ? classroom : item));
       setStudentModalOpen(false);
+      setStudentPickerQuery("");
+      setSelectedStudentIds([]);
       notify(`Đã thêm ${hocSinhIds.length} học sinh vào lớp.`);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -461,6 +599,13 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     event.preventDefault();
     if (!selectedClass || saving) return;
     const form = new FormData(event.currentTarget);
+    const deadline = String(form.get("hanNop") ?? "").trim();
+    const deadlineWarning = deadlineValidationMessage(deadline);
+    if (deadlineWarning) {
+      setAssignmentDeadlineWarning(deadlineWarning);
+      return;
+    }
+    setAssignmentDeadlineWarning("");
     const video = form.get("video");
     if (!(video instanceof File) || video.size === 0 || !video.type.startsWith("video/")) {
       setError("Vui lòng chọn tệp video hợp lệ.");
@@ -493,12 +638,13 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
       const assignment = await createAssignment(selectedClass.id, {
         tieuDe: String(form.get("tieuDe") ?? "").trim(),
         huongDan: String(form.get("huongDan") ?? "").trim(),
-        hanNop: String(form.get("hanNop") ?? ""),
+        hanNop: deadline,
         dongTacMau: getConfirmedReferenceMovements(referenceAnalysis),
         video,
       });
       setAssignments((current) => [assignment, ...current]);
       setAssignmentModalOpen(false);
+      setAssignmentDeadlineWarning("");
       setReferenceAnalysis(null);
       setReferenceBoundaryDrafts({});
       selectReferenceVideo(null);
@@ -560,7 +706,11 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     event.preventDefault();
     if (!selectedClass || saving) return;
     const form = new FormData(event.currentTarget);
-    const score = Number(form.get("diem"));
+    const score = parseScore(String(form.get("diem") ?? ""));
+    if (score === null) {
+      setError("Điểm phải từ 0 đến 10 và có tối đa một chữ số thập phân (ví dụ 5,6).");
+      return;
+    }
     setSaving(true);
     setBusyAction(`save-grade-${submission.id}`);
     setError("");
@@ -572,7 +722,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
         score,
         String(form.get("nhanXet") ?? "").trim(),
       );
-      setGradeDrafts((current) => ({ ...current, [submission.id]: String(score) }));
+      setGradeDrafts((current) => ({ ...current, [submission.id]: formatScoreInput(score) }));
       await refreshSelectedClass();
       notify(`Đã lưu điểm cho ${submission.tenHocSinh}.`);
     } catch (cause) {
@@ -583,41 +733,47 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     }
   }
 
+  function clearGradebookDrafts(assignmentId: number) {
+    const prefix = `${assignmentId}:`;
+    setGradebookDrafts((current) => {
+      const next = { ...current };
+      for (const key of Object.keys(next)) {
+        if (key.startsWith(prefix)) delete next[key];
+      }
+      return next;
+    });
+  }
+
   function gradebookDraftValue(row: GradebookRow) {
     const key = `${row.assignment.id}:${row.student.id}`;
     if (Object.prototype.hasOwnProperty.call(gradebookDrafts, key)) {
       return gradebookDrafts[key];
     }
-    if (row.savedScore !== null) return String(row.savedScore);
+    if (row.savedScore !== null) return formatScoreInput(row.savedScore);
     return row.submission ? "" : "0";
   }
 
   function requestGradeConfirmation() {
     if (!activeGradebookAssignment) return;
-    const grades = activeGradebookRows.map((row) => {
+    const grades: PendingGradebook["grades"] = [];
+    for (const row of activeGradebookRows) {
       const rawScore = gradebookDraftValue(row).trim();
-      return {
-        row,
-        rawScore,
-        score: Number(rawScore),
-      };
-    });
-    const invalidGrade = grades.find(({ rawScore, score }) =>
-      !rawScore || !Number.isFinite(score) || score < 0 || score > 10,
-    );
-    if (invalidGrade) {
-      setError(`Nhập điểm hợp lệ từ 0 đến 10 cho ${invalidGrade.row.student.hoTen} trước khi chốt.`);
-      return;
+      const score = parseScore(rawScore);
+      if (score === null) {
+        setError(`Nhập điểm hợp lệ từ 0 đến 10 cho ${row.student.hoTen} trước khi chốt (ví dụ 5,6).`);
+        return;
+      }
+      grades.push({
+        hocSinhId: row.student.id,
+        diem: score,
+        nhanXet: row.savedFeedback,
+      });
     }
     setError("");
     setPendingGradebook({
       assignment: activeGradebookAssignment,
-      grades: grades.map(({ row, score }) => ({
-        hocSinhId: row.student.id,
-        diem: score,
-        nhanXet: row.savedFeedback,
-      })),
-      missingCount: grades.filter(({ row }) => !row.submission).length,
+      grades,
+      missingCount: activeGradebookRows.filter((row) => !row.submission).length,
     });
   }
 
@@ -635,14 +791,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
       );
       await refreshSelectedClass();
       setPendingGradebook(null);
-      setGradebookDrafts((current) => {
-        const next = { ...current };
-        const prefix = `${assignment.id}:`;
-        for (const key of Object.keys(next)) {
-          if (key.startsWith(prefix)) delete next[key];
-        }
-        return next;
-      });
+      clearGradebookDrafts(assignment.id);
       notify(`Đã chốt điểm bài "${assignment.tieuDe}" cho ${grades.length} học sinh.`);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -666,87 +815,38 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     }
   }
 
+  async function exportAssignmentResults(assignment: VideoAssignment) {
+    if (!selectedClass || !isTeacher || exportingResults) return;
+    setExportingResults(true);
+    setBusyAction(`export-assignment-${assignment.id}`);
+    try {
+      const sheet = buildAssignmentResultsSheet(assignment, selectedClass, gradebookRows, aiEvaluations);
+      const blob = await createXlsxWorkbook([sheet]);
+      downloadWorkbook(
+        blob,
+        `ket-qua-${safeFileNamePart(selectedClass.maLop)}-${safeFileNamePart(assignment.tieuDe)}.xlsx`,
+      );
+      notify(`Đã xuất kết quả bài tập "${assignment.tieuDe}".`);
+    } catch (cause) {
+      setError(`Không thể xuất Excel: ${errorMessage(cause)}`);
+    } finally {
+      setExportingResults(false);
+      setBusyAction(null);
+    }
+  }
+
   async function exportClassResults() {
     if (!selectedClass || !isTeacher || exportingResults) return;
     setExportingResults(true);
     setBusyAction("export-results");
     try {
-      const rows = assignments.flatMap((assignment) =>
-        selectedClass.hocSinh.map((student) => {
-          const submission = assignment.baiNop.find((item) => item.hocSinhId === student.id);
-          const evaluation = submission
-            ? aiEvaluations[submission.id] ?? submission.aiDanhGia
-            : null;
-          const aiStatus = !submission
-            ? "Chưa nộp"
-            : evaluation
-              ? "Đã phân tích"
-              : submission.trangThaiAi === "DANG_DANH_GIA"
-                ? "Đang đánh giá"
-                : submission.trangThaiAi === "LOI"
-                  ? "Lỗi đánh giá"
-                  : "Chưa đánh giá";
-          return [
-            selectedClass.maLop,
-            selectedClass.tenLop,
-            student.maSinhVien,
-            student.hoTen,
-            student.email,
-            assignment.tieuDe,
-            assignment.hanNop ?? "",
-            submission ? "Đã nộp" : "Chưa nộp",
-            submission?.ngayNop ?? "",
-            submission?.tenVideo ?? "",
-            submission?.diem ?? "",
-            submission?.nhanXet ?? "",
-            aiStatus,
-            evaluation?.similarityPercent ?? "",
-            evaluation?.suggestedScore ?? "",
-            evaluation?.confidencePercent ?? "",
-            evaluation?.scoreBreakdown ?? submission?.loiDanhGiaAi ?? "",
-            evaluation?.correctMovementCount ?? "",
-            evaluation?.incorrectMovementCount ?? "",
-            evaluation?.movements.map((movement) =>
-              `Động tác ${movement.movementNumber}: ${movement.pointsAwarded}/${movement.maxPoints}; ${movement.explanation}`,
-            ).join("\n") ?? "",
-          ];
-        }),
+      const sheets = assignments.map((assignment) =>
+        buildAssignmentResultsSheet(assignment, selectedClass, gradebookRows, aiEvaluations),
       );
-      const headers = [
-        "Mã lớp",
-        "Tên lớp",
-        "Mã học sinh",
-        "Họ tên học sinh",
-        "Email",
-        "Bài tập",
-        "Hạn nộp",
-        "Trạng thái nộp",
-        "Ngày nộp",
-        "Tên video",
-        "Điểm giáo viên (/10)",
-        "Nhận xét giáo viên",
-        "Trạng thái AI",
-        "Độ tương đồng (%)",
-        "Điểm AI đề xuất (/10)",
-        "Độ tin cậy AI (%)",
-        "Chi tiết AI / Lỗi đánh giá",
-        "Số động tác đạt",
-        "Số động tác chưa đạt",
-        "Chi tiết từng động tác",
-      ];
-      const columnWidths = [
-        14, 24, 16, 24, 30, 30, 20, 15, 20, 30, 18, 36, 16, 17, 19, 18, 60, 16, 18, 70,
-      ];
-      const blob = await createXlsxWorkbook(headers, rows, columnWidths, "Kết quả bài tập");
-      const downloadUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = downloadUrl;
-      link.download = `ket-qua-${selectedClass.maLop.replace(/[<>:"/\\|?*]/g, "_")}.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0);
-      notify(`Đã xuất ${rows.length} dòng kết quả của lớp ${selectedClass.maLop}.`);
+      const rowCount = sheets.reduce((total, sheet) => total + sheet.rows.length, 0);
+      const blob = await createXlsxWorkbook(sheets);
+      downloadWorkbook(blob, `ket-qua-${safeFileNamePart(selectedClass.maLop)}.xlsx`);
+      notify(`Đã xuất ${sheets.length} sheet với ${rowCount} dòng kết quả của lớp ${selectedClass.maLop}.`);
     } catch (cause) {
       setError(`Không thể xuất Excel: ${errorMessage(cause)}`);
     } finally {
@@ -794,6 +894,10 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
                     aria-selected={selected}
                     aria-controls={`gradebook-panel-${item.id}`}
                     onClick={() => {
+                      if (assignment && assignment.id !== item.id) {
+                        clearGradebookDrafts(assignment.id);
+                        setPendingGradebook(null);
+                      }
                       setGradebookAssignmentId(item.id);
                       setGradebookPage(1);
                       setGradebookQuery("");
@@ -887,10 +991,8 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
                                   <td>
                                     <label className="gradebook-score-field">
                                       <input
-                                        type="number"
-                                        min="0"
-                                        max="10"
-                                        step="0.1"
+                                        type="text"
+                                        inputMode="decimal"
                                         aria-label={`Điểm ${row.student.hoTen}`}
                                         value={gradebookDraftValue(row)}
                                         onChange={(event) => setGradebookDrafts((current) => ({ ...current, [key]: event.target.value }))}
@@ -953,12 +1055,17 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
             </div>
           </div>
           {isTeacher && <div className="class-detail-actions">
-            <button className="button button-secondary" onClick={() => void exportClassResults()} disabled={assignments.length === 0 || exportingResults || saving}><Icon name="download" size={15} /> {exportingResults && <ButtonSpinner />} {exportingResults ? "Đang xuất..." : "Xuất Excel"}</button>
-            <button className="button button-secondary" onClick={() => setStudentModalOpen(true)}><Icon name="users" size={15} /> Thêm học sinh</button>
+            <button className="button button-secondary" onClick={() => void exportClassResults()} disabled={assignments.length === 0 || exportingResults || saving}><Icon name="download" size={15} /> {busyAction === "export-results" && <ButtonSpinner />} {busyAction === "export-results" ? "Đang xuất..." : "Xuất cả lớp (Excel)"}</button>
+            <button className="button button-secondary" onClick={() => {
+              setStudentPickerQuery("");
+              setSelectedStudentIds([]);
+              setError("");
+              setStudentModalOpen(true);
+            }}><Icon name="users" size={15} /> Thêm học sinh</button>
           </div>}
         </div>
 
-        {error && <div className="class-error" role="alert">{error}</div>}
+        {error && !assignmentModalOpen && <div className="class-error" role="alert">{error}</div>}
 
         {selectedAssignmentId === null ? (
           gradebookOpen ? renderGradebookPage() : (
@@ -999,7 +1106,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
               setGradebookPage(1);
               setError("");
             }}><Icon name="edit" size={15} /> Chấm toàn lớp</button>
-            <button className="button button-primary" onClick={() => { setReferenceAnalysis(null); setReferenceBoundaryDrafts({}); selectReferenceVideo(null); setError(""); setAssignmentModalOpen(true); }}><Icon name="plus" size={16} /> Thêm bài tập</button>
+            <button className="button button-primary" onClick={() => { setReferenceAnalysis(null); setReferenceBoundaryDrafts({}); selectReferenceVideo(null); setAssignmentDeadlineWarning(""); setError(""); setAssignmentModalOpen(true); }}><Icon name="plus" size={16} /> Thêm bài tập</button>
           </div>}
         </div>
         {assignments.length ? (
@@ -1018,14 +1125,28 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
                     <span><strong>{ungradedCount}</strong> chưa chấm</span>
                     {!isTeacher && <span>{mySubmission ? `Bạn đã nộp · ${mySubmission.diem === null ? "Chờ chấm" : `${mySubmission.diem}/10`}` : "Bạn chưa nộp"}</span>}
                   </div>
-                  <button className="button button-secondary assignment-open-button" type="button" onClick={() => {
-                    setSelectedAssignmentId(assignment.id);
-                    setExpandedSubmissionId(null);
-                    setSubmissionQuery("");
-                    setError("");
-                  }}>
-                    Xem bài tập và {isTeacher ? "duyệt bài nộp" : "bài nộp"} <Icon name="chevron" size={14} />
-                  </button>
+                  <div className="classroom-assignment-actions">
+                    {isTeacher && (
+                      <button
+                        className="button button-secondary"
+                        type="button"
+                        disabled={exportingResults || saving}
+                        onClick={() => void exportAssignmentResults(assignment)}
+                      >
+                        {busyAction === `export-assignment-${assignment.id}` && <ButtonSpinner />}
+                        <Icon name="download" size={15} />
+                        Xuất Excel
+                      </button>
+                    )}
+                    <button className="button button-secondary assignment-open-button" type="button" onClick={() => {
+                      setSelectedAssignmentId(assignment.id);
+                      setExpandedSubmissionId(null);
+                      setSubmissionQuery("");
+                      setError("");
+                    }}>
+                      Xem bài tập và {isTeacher ? "duyệt bài nộp" : "bài nộp"} <Icon name="chevron" size={14} />
+                    </button>
+                  </div>
                 </article>
               );
             })}
@@ -1141,7 +1262,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
                                       )}
                                     </section>
                                     <form className="grade-form" onSubmit={(event) => void saveGrade(event, activeAssignment, submission)}>
-                                        <label>Điểm chính thức (0–10)<input name="diem" type="number" min="0" max="10" step="0.1" required value={gradeDrafts[submission.id] ?? submission.diem?.toString() ?? evaluation?.suggestedScore.toString() ?? ""} onChange={(event) => setGradeDrafts((current) => ({ ...current, [submission.id]: event.target.value }))} /></label>
+                                        <label>Điểm chính thức (0–10, ví dụ 5,6)<input name="diem" type="text" inputMode="decimal" required value={gradeDrafts[submission.id] ?? formatScoreInput(submission.diem ?? evaluation?.suggestedScore)} onChange={(event) => setGradeDrafts((current) => ({ ...current, [submission.id]: event.target.value }))} /></label>
                                       <label>Nhận xét<input name="nhanXet" maxLength={2000} defaultValue={submission.nhanXet ?? ""} placeholder="Nhận xét cho học sinh" /></label>
                                       <button type="submit" className="button button-primary" disabled={saving}>{busyAction === `save-grade-${submission.id}` && <ButtonSpinner />}{saving ? "Đang lưu..." : "Lưu điểm thủ công"}</button>
                                     </form>
@@ -1216,10 +1337,31 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
         <section className="member-modal student-modal classroom-student-modal" role="dialog" aria-modal="true" aria-labelledby="student-modal-title">
           <div className="modal-heading"><div><span className="modal-icon"><Icon name="users" size={20} /></span><div><h2 id="student-modal-title">Thêm học sinh vào lớp</h2><p>Chọn một hoặc nhiều học sinh. Học sinh có thể tham gia nhiều lớp.</p></div></div><button className="subtle-icon-button" aria-label="Đóng" onClick={() => setStudentModalOpen(false)} disabled={saving}><Icon name="close" /></button></div>
           {eligibleStudents.length ? <form onSubmit={(event) => void addStudents(event)}>
-            <div className="classroom-student-picker">{eligibleStudents.map((student) => (
-              <label key={student.id}><input type="checkbox" name="hocSinhIds" value={student.id} /><span><strong>{student.hoTen}</strong><small>{student.maSinhVien} · {student.email}</small></span></label>
-            ))}</div>
-            <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setStudentModalOpen(false)} disabled={saving}>Hủy</button><button type="submit" className="button button-primary" disabled={saving}>{saving && <ButtonSpinner />}{saving ? "Đang thêm..." : "Thêm học sinh đã chọn"}</button></div>
+            <label className="table-search classroom-student-search">
+              <Icon name="search" size={16} />
+              <input
+                type="search"
+                value={studentPickerQuery}
+                onChange={(event) => setStudentPickerQuery(event.target.value)}
+                placeholder="Tìm theo tên, mã sinh viên hoặc email..."
+                aria-label="Tìm học sinh để thêm vào lớp"
+              />
+            </label>
+            {filteredEligibleStudents.length ? (
+              <div className="classroom-student-picker">{filteredEligibleStudents.map((student) => (
+                <label key={student.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedStudentIds.includes(student.id)}
+                    onChange={(event) => setSelectedStudentIds((current) => event.target.checked
+                      ? [...current, student.id]
+                      : current.filter((id) => id !== student.id))}
+                  />
+                  <span><strong>{student.hoTen}</strong><small>{student.maSinhVien} · {student.email}</small></span>
+                </label>
+              ))}</div>
+            ) : <div className="class-empty-state">Không tìm thấy học sinh phù hợp.</div>}
+            <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setStudentModalOpen(false)} disabled={saving}>Hủy</button><button type="submit" className="button button-primary" disabled={saving || selectedStudentIds.length === 0}>{saving && <ButtonSpinner />}{saving ? "Đang thêm..." : `Thêm ${selectedStudentIds.length} học sinh đã chọn`}</button></div>
           </form> : <div className="class-empty-state">Không còn học sinh nào để thêm.</div>}
         </section>
       </div>
@@ -1237,6 +1379,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     const closeModal = () => {
       if (saving) return;
       setAssignmentModalOpen(false);
+      setAssignmentDeadlineWarning("");
       setReferenceAnalysis(null);
       setReferenceBoundaryDrafts({});
       selectReferenceVideo(null);
@@ -1245,10 +1388,34 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
       <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
         <section className="member-modal student-modal assignment-modal" role="dialog" aria-modal="true" aria-labelledby="assignment-modal-title">
           <div className="modal-heading"><div><span className="modal-icon"><Icon name="video" size={20} /></span><div><h2 id="assignment-modal-title">Thêm bài tập video</h2><p>Bài tập gồm 5 động tác; AI đề xuất đoạn rồi bạn xem lại trước khi tạo.</p></div></div><button className="subtle-icon-button" aria-label="Đóng" onClick={closeModal} disabled={saving}><Icon name="close" /></button></div>
+          {error && <div className="class-error" role="alert">{error}</div>}
           <form onSubmit={(event) => void saveAssignment(event)}>
             <label>Tiêu đề<input name="tieuDe" required maxLength={150} placeholder="Ví dụ: Bài tập tuần 1" /></label>
             <label>Hướng dẫn<textarea name="huongDan" maxLength={4000} rows={3} placeholder="Mô tả yêu cầu bài tập" /></label>
-            <label>Hạn nộp<input name="hanNop" type="datetime-local" /></label>
+            <label>
+              Hạn nộp
+              <input
+                name="hanNop"
+                type="datetime-local"
+                min={dateTimeLocalMin()}
+                aria-invalid={Boolean(assignmentDeadlineWarning)}
+                aria-describedby={assignmentDeadlineWarning ? "assignment-deadline-warning" : undefined}
+                onChange={(event) => setAssignmentDeadlineWarning(deadlineValidationMessage(event.currentTarget.value))}
+                onInvalid={(event) => {
+                  if (event.currentTarget.validity.rangeUnderflow) {
+                    setAssignmentDeadlineWarning("Hạn nộp phải là một thời điểm trong tương lai.");
+                  } else if (event.currentTarget.validity.badInput) {
+                    setAssignmentDeadlineWarning("Vui lòng nhập ngày và giờ hợp lệ.");
+                  }
+                }}
+              />
+            </label>
+            <p className="password-help">Hạn nộp phải ở tương lai; để trống nếu không giới hạn.</p>
+            {assignmentDeadlineWarning && (
+              <div id="assignment-deadline-warning" className="class-error" role="alert">
+                {assignmentDeadlineWarning}
+              </div>
+            )}
             <label className="video-file-label">Video hướng dẫn<input name="video" type="file" accept="video/*" required onChange={(event) => { selectReferenceVideo(event.target.files?.[0] ?? null); setReferenceAnalysis(null); setReferenceBoundaryDrafts({}); }} /></label>
             <p className="password-help">Quay rõ toàn thân và thực hiện đủ 5 động tác theo thứ tự. AI chia đoạn dựa trên thay đổi tư thế; hãy kiểm tra mốc thời gian do AI đề xuất. Video tối đa 100 MB.</p>
             {referenceAnalysis && referenceVideoUrl && (
@@ -1289,8 +1456,6 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
   function renderGradeConfirmationModal() {
     if (!pendingGradebook) return null;
     const { assignment, grades, missingCount } = pendingGradebook;
-    const scoreValues = grades.map((grade) => grade.diem);
-    const scoreRange = `${Math.min(...scoreValues)}–${Math.max(...scoreValues)}/10`;
     return (
       <div className="modal-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setPendingGradebook(null); }}>
         <section className="member-modal student-modal grade-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="grade-confirm-title">
@@ -1305,7 +1470,6 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
           <div className="grade-confirm-details">
             <div><span>Bài tập</span><strong>{assignment.tieuDe}</strong></div>
             <div><span>Số học sinh được chốt</span><strong>{grades.length} học sinh</strong></div>
-            <div><span>Khoảng điểm trong danh sách</span><strong className="grade-confirm-score">{scoreRange}</strong></div>
             {missingCount > 0 && <p>{missingCount} học sinh chưa nộp video sẽ nhận điểm 0 theo mặc định.</p>}
           </div>
           <div className="modal-actions">

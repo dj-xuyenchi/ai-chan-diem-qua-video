@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Formclub — Quản lý phòng tập",
-  description: "Bảng điều khiển quản lý hội viên và hoạt động phòng tập Formclub.",
+  title: "ĐH Kiến trúc - LMS",
+  description: "Cổng quản lý lớp học và hoạt động đào tạo của Đại học Kiến trúc Hà Nội.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

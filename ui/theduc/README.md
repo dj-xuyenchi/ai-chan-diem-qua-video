@@ -24,11 +24,15 @@ The UI uses `NEXT_PUBLIC_API_BASE_URL` (default `http://localhost:8080/api`). Th
 
 New users receive a random 12–18 character temporary password, shown once after creation. Existing passwordless accounts must be initialized with the backend's `app.auth.legacy-password-export-path` option; see [the backend API guide](../../ai/HELP.md). Users are required to change temporary passwords at first sign-in. Passwords are stored as PBKDF2-HMAC-SHA256 hashes.
 
+New student accounts get an email generated from their Vietnamese name in the `hau.com.vn` domain, with an incrementing number to avoid existing addresses. Student birth dates cannot be in the future.
+
 Tables show at most 20 rows per page and use row order (STT) instead of exposing database IDs.
 
-The **Lớp học** section uses backend-managed classes and video assignments. Teachers can enroll any number of students, upload assignment videos, review submissions, and grade them from 0 to 10. Students can submit/resubmit videos and view submissions from classmates in the same class. Assignment and submission uploads are limited to 100 MB each and stored by the backend in `VIDEO_STORAGE_DIR` (default `ai/data/videos`); configure persistent storage before deployment.
+The **Lớp học** section uses backend-managed classes and video assignments. Teachers can enroll any number of students using a picker searchable by name, student ID, or email, upload assignment videos, review submissions, and grade them from 0 to 10. Students can submit/resubmit videos and view submissions from classmates in the same class. Assignment and submission uploads are limited to 100 MB each and stored by the backend in `VIDEO_STORAGE_DIR` (default `ai/data/videos`); configure persistent storage before deployment.
 
 Teachers can also use **Chấm toàn lớp** to open a separate gradebook with one tab per assignment. Each tab shows that assignment's sample video above the full class roster, including submission videos and editable scores. Missing submissions default to 0. A single confirmation dialog saves the scores for the entire class for the selected assignment; missing-work grades are stored without creating fake video submissions, and a later student submission clears that grade so it can be reviewed normally.
+
+Teachers can export an individual assignment's results from its assignment card or export all class results in one Excel workbook with a separate worksheet for each assignment.
 
 New assignments contain exactly 5 movements. The teacher uploads the sample video for a preview analysis, then can watch it, adjust each segment's start/end time, and confirm the boundaries before creating the assignment. Preview uploads are temporary and deleted after analysis. On confirmation, the sample is uploaded again and the backend validates and saves the confirmed segments. Use a clear, full-body video with movements performed in order.
 

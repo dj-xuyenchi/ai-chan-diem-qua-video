@@ -291,6 +291,32 @@ public class LopHocServiceImpl implements LopHocService {
 		}
 	}
 
+	@Override
+	public BaiTapVideoResponse giaHanBaiTap(
+			Long lopHocId, Long baiTapId, String hanNop, Long giaoVienId) {
+		layLopCuaGiaoVien(lopHocId, giaoVienId);
+		BaiTapVideo baiTap = layBaiTap(lopHocId, baiTapId);
+		LocalDateTime now = LocalDateTime.now();
+		LocalDateTime currentDeadline = baiTap.getHanNop();
+		if (currentDeadline == null) {
+			throw badRequest("Bài tập chưa có hạn nộp để gia hạn");
+		}
+		if (!currentDeadline.isAfter(now)) {
+			throw badRequest("Không thể gia hạn vì bài tập đã đến hạn");
+		}
+
+		LocalDateTime newDeadline = parseDeadline(hanNop);
+		if (newDeadline == null || !newDeadline.isAfter(currentDeadline) || !newDeadline.isAfter(now)) {
+			throw badRequest("Hạn nộp mới phải sau hạn hiện tại và ở trong tương lai");
+		}
+
+		baiTap.setHanNop(newDeadline);
+		BaiTapVideo saved = baiTapVideoRepository.save(baiTap);
+		List<BaiNopVideo> baiNops =
+				baiNopVideoRepository.findAllByBaiTapIdInOrderByNgayNopDesc(List.of(baiTapId));
+		return toBaiTapResponse(saved, baiNops, giaoVienId);
+	}
+
 	private List<ReferenceMovementResponse> parseDongTacMau(String dongTacMauJson, int soDongTac) {
 		if (dongTacMauJson == null || dongTacMauJson.isBlank()) {
 			throw badRequest("Vui lòng phân tích và xác nhận các đoạn động tác trước khi tạo bài tập");

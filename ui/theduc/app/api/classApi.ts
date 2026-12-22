@@ -79,6 +79,17 @@ export function createAssignment(
   });
 }
 
+export function extendAssignmentDeadline(
+  classId: number,
+  assignmentId: number,
+  hanNop: string,
+) {
+  return apiRequest<VideoAssignment>(
+    `${endpoint}/${classId}/bai-tap/${assignmentId}/han-nop`,
+    { method: "PATCH", body: JSON.stringify({ hanNop }) },
+  );
+}
+
 export function submitAssignment(classId: number, assignmentId: number, video: File) {
   const formData = new FormData();
   formData.set("video", video);
