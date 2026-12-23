@@ -32,7 +32,7 @@ The **Lớp học** section uses backend-managed classes and video assignments. 
 
 Teachers can also use **Chấm toàn lớp** to open a separate gradebook with one tab per assignment. Each tab shows that assignment's sample video above the full class roster, including submission videos and editable scores. Missing submissions default to 0. A single confirmation dialog saves the scores for the entire class for the selected assignment; missing-work grades are stored without creating fake video submissions, and a later student submission clears that grade so it can be reviewed normally.
 
-Teachers can export an individual assignment's results from its assignment card or export all class results in one Excel workbook with a separate worksheet for each assignment.
+Teachers can export an individual assignment's results from its assignment card or export all class results in one Excel workbook with a separate worksheet for each assignment. Export sheets keep the student code and name, submission status and date, teacher score and feedback, plus the AI score and movement pass count; verbose AI diagnostics and contact details are omitted for readability.
 
 New assignments contain exactly 5 movements. The teacher uploads the sample video for a preview analysis, then can watch it, adjust each segment's start/end time, and confirm the boundaries before creating the assignment. Preview uploads are temporary and deleted after analysis. On confirmation, the sample is uploaded again and the backend validates and saves the confirmed segments. Use a clear, full-body video with movements performed in order.
 

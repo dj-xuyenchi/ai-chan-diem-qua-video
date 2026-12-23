@@ -47,37 +47,22 @@ type PendingGradebook = {
 };
 
 const RESULT_EXPORT_HEADERS = [
-  "Mã lớp",
-  "Tên lớp",
   "Mã học sinh",
   "Họ tên học sinh",
-  "Email",
-  "Bài tập",
-  "Hạn nộp",
   "Trạng thái nộp",
   "Ngày nộp",
-  "Tên video",
   "Điểm giáo viên (/10)",
   "Nhận xét giáo viên",
-  "Trạng thái AI",
-  "Độ tương đồng (%)",
   "Điểm AI đề xuất (/10)",
-  "Độ tin cậy AI (%)",
-  "Chi tiết AI / Lỗi đánh giá",
-  "Số động tác đạt",
-  "Số động tác chưa đạt",
-  "Chi tiết từng động tác",
+  "Động tác AI đạt / tổng",
 ];
-const RESULT_EXPORT_COLUMN_WIDTHS = [
-  14, 24, 16, 24, 30, 30, 20, 15, 20, 30, 18, 36, 16, 17, 19, 18, 60, 16, 18, 70,
-];
+const RESULT_EXPORT_COLUMN_WIDTHS = [18, 28, 16, 22, 20, 42, 22, 22];
 const PAGE_SIZE = 20;
 const MAX_VIDEO_SIZE = 100 * 1024 * 1024;
 const ASSIGNMENT_MOVEMENT_COUNT = 5;
 
 function buildAssignmentResultsSheet(
   assignment: VideoAssignment,
-  classroom: Classroom,
   gradebookRows: GradebookRow[],
   aiEvaluations: Record<number, AiVideoEvaluation>,
 ): XlsxWorksheetData {
@@ -87,38 +72,19 @@ function buildAssignmentResultsSheet(
       const evaluation = submission
         ? aiEvaluations[submission.id] ?? submission.aiDanhGia
         : null;
-      const aiStatus = !submission
-        ? "Chưa nộp"
-        : evaluation
-          ? "Đã phân tích"
-          : submission.trangThaiAi === "DANG_DANH_GIA"
-            ? "Đang đánh giá"
-            : submission.trangThaiAi === "LOI"
-              ? "Lỗi đánh giá"
-              : "Chưa đánh giá";
       return [
-        classroom.maLop,
-        classroom.tenLop,
         student.maSinhVien,
         student.hoTen,
-        student.email,
-        assignment.tieuDe,
-        assignment.hanNop ?? "",
         submission ? "Đã nộp" : "Chưa nộp",
         submission?.ngayNop ?? "",
-        submission?.tenVideo ?? "",
         savedScore ?? "",
         savedFeedback,
-        aiStatus,
-        evaluation?.similarityPercent ?? "",
         evaluation?.suggestedScore ?? "",
-        evaluation?.confidencePercent ?? "",
-        evaluation?.scoreBreakdown ?? submission?.loiDanhGiaAi ?? "",
-        evaluation?.correctMovementCount ?? "",
-        evaluation?.incorrectMovementCount ?? "",
-        evaluation?.movements.map((movement) =>
-          `Động tác ${movement.movementNumber}: ${movement.pointsAwarded}/${movement.maxPoints}; ${movement.explanation}`,
-        ).join("\n") ?? "",
+        evaluation
+          ? `${evaluation.correctMovementCount}/${evaluation.movementCount}`
+          : submission?.trangThaiAi === "LOI"
+              ? "Lỗi đánh giá"
+            : "",
       ];
     });
 
@@ -820,7 +786,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     setExportingResults(true);
     setBusyAction(`export-assignment-${assignment.id}`);
     try {
-      const sheet = buildAssignmentResultsSheet(assignment, selectedClass, gradebookRows, aiEvaluations);
+      const sheet = buildAssignmentResultsSheet(assignment, gradebookRows, aiEvaluations);
       const blob = await createXlsxWorkbook([sheet]);
       downloadWorkbook(
         blob,
@@ -841,7 +807,7 @@ export function ClassesManagement({ role, notify, target, onTargetHandled }: Cla
     setBusyAction("export-results");
     try {
       const sheets = assignments.map((assignment) =>
-        buildAssignmentResultsSheet(assignment, selectedClass, gradebookRows, aiEvaluations),
+        buildAssignmentResultsSheet(assignment, gradebookRows, aiEvaluations),
       );
       const rowCount = sheets.reduce((total, sheet) => total + sheet.rows.length, 0);
       const blob = await createXlsxWorkbook(sheets);
