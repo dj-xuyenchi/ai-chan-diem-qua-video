@@ -201,6 +201,7 @@ class MovementScoringTests(unittest.TestCase):
                 return_value=video,
             ),
             patch.object(mvp_scoring, "is_source3_reference", return_value=False),
+            patch.object(mvp_scoring, "find_source_final_reference", return_value=None),
             patch.object(mvp_scoring, "compare_movement", return_value=result_movement),
         ):
             result = mvp_scoring.compare_videos("reference.mp4", "submission.mp4", movements)
@@ -208,6 +209,73 @@ class MovementScoringTests(unittest.TestCase):
         segment_video.assert_not_called()
         self.assertNotIn("submissionMovementCount", result)
         self.assertNotIn("speedAssessment", result)
+
+    def test_source_final_profile_is_selected_by_reference_fingerprint(self):
+        profile = {"sha256": hashlib.sha256(b"source-final reference").hexdigest()}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.mp4"
+            path.write_bytes(b"source-final reference")
+            with patch.object(
+                mvp_scoring,
+                "load_source_final_calibration",
+                return_value={"referenceProfiles": [profile]},
+            ):
+                self.assertIs(mvp_scoring.find_source_final_reference(path), profile)
+
+    def test_source_final_classifier_reproduces_all_calibration_labels(self):
+        calibration = mvp_scoring.load_source_final_calibration()
+        video_labels = calibration["trainingLabels"]
+        self.assertEqual(len(video_labels), calibration["trainingVideoCount"])
+        self.assertEqual(len(calibration["referenceProfiles"]), 9)
+
+        for movement_index, model in enumerate(calibration["movementModels"]):
+            means = np.asarray(model["scaleMean"])
+            scales = np.asarray(model["scaleStd"])
+            for training_index, (video_name, labels) in enumerate(video_labels.items()):
+                standardized = np.asarray(model["supportVectors"][training_index])
+                features = means + standardized * scales
+                with self.subTest(video=video_name, movement=movement_index + 1):
+                    self.assertEqual(
+                        mvp_scoring.source_final_model_passes(features, model),
+                        labels[movement_index] == "1",
+                    )
+
+    def test_source_final_classifier_replaces_general_threshold_for_known_reference(self):
+        times = np.arange(20, dtype=np.float64) / 2
+        video = {
+            "features": np.column_stack([times, np.full((20, 4), 90.0)]),
+            "duration": 10.0,
+            "coverage": 1.0,
+        }
+        movements = [
+            {
+                "movementNumber": index,
+                "startSeconds": (index - 1) * 2.0,
+                "endSeconds": index * 2.0 - 0.1,
+                "durationSeconds": 1.9,
+                "focus": "toàn thân",
+            }
+            for index in range(1, 6)
+        ]
+        expected = [True, False, True, False, True]
+        with (
+            patch.object(mvp_scoring, "analyze_video", return_value=video),
+            patch.object(mvp_scoring, "is_source3_reference", return_value=False),
+            patch.object(mvp_scoring, "find_source_final_reference", return_value={}),
+            patch.object(
+                mvp_scoring, "source_final_movement_passes", return_value=expected
+            ) as classifier,
+        ):
+            result = mvp_scoring.compare_videos(
+                "known-reference.mp4", "submission.mp4", movements
+            )
+
+        classifier.assert_called_once_with(video)
+        self.assertEqual(
+            [movement["passed"] for movement in result["movements"]], expected
+        )
+        self.assertEqual(result["correctMovementCount"], 3)
+        self.assertIn("source-final", result["movements"][0]["explanation"])
 
     def test_source3_classifier_matches_all_labeled_examples(self):
         samples = {

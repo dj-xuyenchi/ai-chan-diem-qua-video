@@ -1,5 +1,6 @@
 import argparse
 import csv
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -20,6 +21,7 @@ FRAME_SAMPLE_RATE = 4
 MOVEMENT_COUNT = 5
 GENERAL_PASS_SCORE = 70.0
 SOURCE3_REFERENCE_SHA256 = "328681ce2a5ca2a6c982d92edcaa9189c1fc4d46d5a10f64baea8454dd224daa"
+SOURCE_FINAL_CALIBRATION_PATH = Path(__file__).with_name("source_final_calibration.json")
 JOINT_FEATURES = ("knee", "hip", "shoulder", "elbow")
 JOINT_TOLERANCES = np.asarray([45.0, 45.0, 60.0, 60.0])
 MAX_ALIGNMENT_FRAMES = 600
@@ -372,6 +374,36 @@ def is_source3_reference(reference_path):
     return digest.hexdigest() == SOURCE3_REFERENCE_SHA256
 
 
+@lru_cache(maxsize=1)
+def load_source_final_calibration():
+    with SOURCE_FINAL_CALIBRATION_PATH.open(encoding="utf-8") as calibration_file:
+        calibration = json.load(calibration_file)
+    if calibration.get("version") != 1:
+        raise ValueError("Phiên bản dữ liệu hiệu chỉnh source-final không được hỗ trợ.")
+    if (
+        len(calibration.get("referenceProfiles", [])) != calibration.get("sampleCount")
+        or len(calibration.get("movementModels", [])) != MOVEMENT_COUNT
+    ):
+        raise ValueError("Dữ liệu hiệu chỉnh source-final không đầy đủ.")
+    return calibration
+
+
+def find_source_final_reference(reference_path):
+    digest = hashlib.sha256()
+    with open(reference_path, "rb") as reference_file:
+        for chunk in iter(lambda: reference_file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    fingerprint = digest.hexdigest()
+    return next(
+        (
+            profile
+            for profile in load_source_final_calibration()["referenceProfiles"]
+            if profile["sha256"] == fingerprint
+        ),
+        None,
+    )
+
+
 def calibrated_movement_similarity(reference_features, submission_features, method):
     if method == "centered_pose":
         reference_features = reference_features - np.mean(reference_features, axis=0)
@@ -390,6 +422,146 @@ def calibrated_movement_similarity(reference_features, submission_features, meth
         submission_direction = np.sign(np.diff(submission_features, axis=0))
         return float(np.mean(reference_direction == submission_direction) * 100.0)
     raise ValueError(f"Phương pháp chấm điểm không được hỗ trợ: {method}")
+
+
+def source_final_pair_features(reference, submission, segment):
+    reference_features = resample_segment(reference, segment)
+    submission_features = resample_segment(submission, segment)
+    pose = np.maximum(
+        0.0,
+        1.0
+        - np.mean(np.abs(reference_features - submission_features), axis=0)
+        / JOINT_TOLERANCES,
+    )
+    centered_reference = reference_features - np.mean(reference_features, axis=0)
+    centered_submission = submission_features - np.mean(submission_features, axis=0)
+    centered_pose = np.maximum(
+        0.0,
+        1.0
+        - np.mean(np.abs(centered_reference - centered_submission), axis=0)
+        / JOINT_TOLERANCES,
+    )
+    reference_direction = np.sign(np.diff(reference_features, axis=0))
+    submission_direction = np.sign(np.diff(submission_features, axis=0))
+    direction = np.mean(reference_direction == submission_direction, axis=0)
+
+    correlation = []
+    amplitude = []
+    mean_offset = []
+    for joint_index, tolerance in enumerate(JOINT_TOLERANCES):
+        reference_joint = reference_features[:, joint_index]
+        submission_joint = submission_features[:, joint_index]
+        if np.std(reference_joint) < 1e-8 or np.std(submission_joint) < 1e-8:
+            correlation.append(0.0)
+        else:
+            correlation.append(
+                (float(np.corrcoef(reference_joint, submission_joint)[0, 1]) + 1.0)
+                / 2.0
+            )
+        reference_amplitude = float(np.std(reference_joint))
+        submission_amplitude = float(np.std(submission_joint))
+        amplitude.append(
+            min(reference_amplitude, submission_amplitude)
+            / max(reference_amplitude, submission_amplitude, 1e-8)
+        )
+        mean_offset.append(
+            max(
+                0.0,
+                1.0
+                - abs(float(np.mean(reference_joint - submission_joint)))
+                / float(tolerance),
+            )
+        )
+
+    summary = np.asarray(
+        [
+            0.55 * np.mean(pose) + 0.45 * np.mean(direction),
+            np.mean(pose),
+            np.mean(direction),
+            np.mean(centered_pose),
+            np.mean(correlation),
+            np.mean(amplitude),
+            np.mean(mean_offset),
+        ]
+    )
+    return np.concatenate(
+        [
+            summary,
+            pose,
+            centered_pose,
+            direction,
+            np.asarray(correlation),
+            np.asarray(amplitude),
+            np.asarray(mean_offset),
+        ]
+    )
+
+
+def source_final_bank_features(submission):
+    calibration = load_source_final_calibration()
+    profile_features = [[] for _ in range(MOVEMENT_COUNT)]
+    for profile in calibration["referenceProfiles"]:
+        reference = {
+            "features": np.asarray(profile["features"], dtype=np.float64),
+            "duration": float(profile["duration"]),
+            "coverage": float(profile["coverage"]),
+        }
+        aligned_submission = align_submission_to_reference(reference, submission)
+        for movement_index, segment in enumerate(profile["movements"]):
+            profile_features[movement_index].append(
+                source_final_pair_features(reference, aligned_submission, segment)
+            )
+
+    bank_features = []
+    for movement_profiles in profile_features:
+        profile_matrix = np.asarray(movement_profiles)
+        bank_features.append(
+            np.asarray(
+                [
+                    statistic
+                    for feature_values in profile_matrix.T
+                    for statistic in (
+                        np.mean(feature_values),
+                        np.max(feature_values),
+                        np.mean(np.sort(feature_values)[-3:]),
+                        np.min(feature_values),
+                        np.std(feature_values),
+                    )
+                ]
+            )
+        )
+    return bank_features
+
+
+def source_final_movement_passes(submission):
+    calibration = load_source_final_calibration()
+    features_by_movement = source_final_bank_features(submission)
+    if len(features_by_movement) != MOVEMENT_COUNT:
+        raise ValueError("AI source-final cần đủ 5 động tác để phân loại.")
+    passes = []
+    for feature_vector, model in zip(
+        features_by_movement, calibration["movementModels"]
+    ):
+        passes.append(
+            source_final_model_passes(feature_vector, model)
+        )
+    return passes
+
+
+def source_final_model_passes(feature_vector, model):
+    mean = np.asarray(model["scaleMean"], dtype=np.float64)
+    scale = np.asarray(model["scaleStd"], dtype=np.float64)
+    support_vectors = np.asarray(model["supportVectors"], dtype=np.float64)
+    coefficients = np.asarray(model["coefficients"], dtype=np.float64)
+    standardized = (feature_vector - mean) / scale
+    squared_distances = np.sum((support_vectors - standardized) ** 2, axis=1)
+    score = float(
+        np.exp(-float(model["gamma"]) * squared_distances) @ coefficients
+        + float(model["bias"])
+    )
+    if not math.isfinite(score):
+        raise ValueError("AI source-final tạo ra điểm phân loại không hợp lệ.")
+    return score >= float(model["threshold"])
 
 
 def source3_movement_passes(movement_number, centered_pose, pose, direction):
@@ -415,7 +587,7 @@ def source3_movement_passes(movement_number, centered_pose, pose, direction):
 
 def compare_movement(
     reference, submission, reference_segment, submission_segment,
-    use_source3_classifier=False,
+    use_source3_classifier=False, source_final_pass=None,
 ):
     reference_features = resample_segment(reference, reference_segment)
     submission_features = resample_segment(submission, submission_segment)
@@ -428,7 +600,9 @@ def compare_movement(
         np.mean(reference_direction == submission_direction) * 100
     )
     similarity = 0.55 * pose_similarity + 0.45 * direction_similarity
-    if use_source3_classifier:
+    if source_final_pass is not None:
+        passed = source_final_pass
+    elif use_source3_classifier:
         movement_number = int(reference_segment["movementNumber"])
         passed = source3_movement_passes(
             movement_number,
@@ -448,11 +622,12 @@ def compare_movement(
     focus = JOINT_LABELS[JOINT_FEATURES[largest_error]]
     deviation = float(errors[largest_error])
     result_label = "Đạt" if passed else "Chưa đạt"
-    decision_basis = (
-        "theo phân loại mẫu"
-        if use_source3_classifier
-        else f"theo độ tương đồng {similarity:.1f}%"
-    )
+    if source_final_pass is not None:
+        decision_basis = "theo bộ nhãn source-final"
+    elif use_source3_classifier:
+        decision_basis = "theo phân loại mẫu"
+    else:
+        decision_basis = f"theo độ tương đồng {similarity:.1f}%"
     if deviation >= 8:
         explanation = (
             f"{result_label} {decision_basis}. Khác biệt lớn nhất ở {focus}, "
@@ -586,17 +761,26 @@ def compare_videos(
         movement_count == MOVEMENT_COUNT
         and is_source3_reference(reference_path)
     )
+    source_final_passes = None
+    if movement_count == MOVEMENT_COUNT and not use_source3_classifier:
+        if find_source_final_reference(reference_path) is not None:
+            source_final_passes = source_final_movement_passes(submission)
     aligned_submission = align_submission_to_reference(reference, submission)
     points_per_movement = 10.0 / movement_count
     movement_results = []
 
-    for reference_segment in reference_movements:
+    for movement_index, reference_segment in enumerate(reference_movements):
         result = compare_movement(
             reference,
             aligned_submission,
             reference_segment,
             reference_segment,
             use_source3_classifier,
+            source_final_pass=(
+                source_final_passes[movement_index]
+                if source_final_passes is not None
+                else None
+            ),
         )
         if result["passed"]:
             result["pointsAwarded"] = points_per_movement
